@@ -1,5 +1,5 @@
 import { App, Button, Spin, Tooltip } from "antd";
-import { AlertTriangle, PenLine, Sparkles, Square } from "lucide-react";
+import { AlertTriangle, Sparkles, Square } from "lucide-react";
 import { nanoid } from "nanoid";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -238,8 +238,9 @@ export default function EcomStudioPage() {
     // 摘要用「配方名」而不是风格名：两条路径的名字要能一眼区分自己走的是哪条
     const lookLabel = customStyle ? customStyle.name : `${look.platform.name} · ${look.scene.name}`;
     const recap = [lookLabel, angleLabel ?? t("studio.settings.keepAngle"), ratio, scale.toUpperCase(), `×${count}`, framingLabel].filter(Boolean).join("  ·  ");
-    // 补充描述生效时单独给一行：它改变了提示词内容，用户需要一眼确认这句确实被带上了
-    const hasExtra = Boolean(normalizeExtraPrompt(extraPrompt));
+    // 补充描述并进摘要行：正文已在输入框里，这里只留一个「已带上」的标记，悬停可看全文
+    const extraText = normalizeExtraPrompt(extraPrompt);
+    const recapTitle = extraText ? `${recap}\n${t("studio.style.extra")}：${extraText}` : recap;
 
     /**
      * 中转站的「价差 / 供应」拒绝跟提示词无关，原文只说去令牌管理改，用户在应用里看不出还能做什么。
@@ -256,11 +257,11 @@ export default function EcomStudioPage() {
         // 小屏整页滚动，大屏两栏各自滚动：控制区缩成窄栏后，结果区不再被挤到屏幕外。
         <div className="flex h-full flex-col overflow-hidden">
             <div className="min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
-                <div className="mx-auto flex w-full max-w-7xl flex-col px-5 pt-5 pb-4 sm:px-8 lg:h-full lg:min-h-0 lg:pb-5">
+                <div className="mx-auto flex w-full max-w-7xl flex-col px-4 pt-4 pb-3 sm:px-6 lg:h-full lg:min-h-0 lg:pb-4">
                     <PageHeader
                         title={t("navigation.image")}
                         description={t("studio.subtitle")}
-                        className="mb-3.5 shrink-0"
+                        className="mb-3 shrink-0"
                         actions={
                             /* 把原来压满整行的大号 Alert 收成一个状态点：配置与否一眼可见，但不占版面 */
                             <Tooltip title={channelReady ? t("studio.settings.model") : t("studio.noChannelHint")}>
@@ -330,19 +331,11 @@ export default function EcomStudioPage() {
                                     ) : null}
                                 </div>
 
-                                <p className="mt-1.5 truncate text-xs tabular-nums text-muted-foreground" title={recap}>
+                                <p className="mt-1.5 truncate text-xs tabular-nums text-muted-foreground" title={recapTitle}>
                                     {recap}
+                                    {extraText ? ` · ${t("studio.generate.extraIncluded")}` : ""}
                                     {!productImage ? ` · ${t("studio.generate.pickProduct")}` : ""}
                                 </p>
-
-                                {hasExtra ? (
-                                    <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-primary/90" title={normalizeExtraPrompt(extraPrompt)}>
-                                        <PenLine className="size-2.5 shrink-0" />
-                                        <span className="truncate">
-                                            {t("studio.generate.extraIncluded")} · {normalizeExtraPrompt(extraPrompt)}
-                                        </span>
-                                    </p>
-                                ) : null}
 
                                 {generateError ? (
                                     <div className="mt-1.5 rounded-lg bg-destructive/8 px-2 py-1">

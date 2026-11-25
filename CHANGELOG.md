@@ -2,6 +2,9 @@
 
 ## Unreleased
 
++ [调整] 生图工作台删除操作统一确认：移除产品图、移除参考图、删除结果、删除/恢复默认场景与配方都会先弹确认，并说明会影响哪些内容；自建配方补上「删除风格」入口，内置项的「恢复默认」改为仅在改过字段后出现，避免无意义的危险按钮常驻。
++ [调整] 生图工作台与视觉素材管理精简布局：属性联动不再单占一行显示「依据」，补了哪些道具改为悬停该行查看；补充描述不再单占一行，摘要行末尾标出「含补充描述」；区块与列表行距收紧，管理弹窗的状态筛选由一排按钮收进搜索框右侧的下拉框。
+
 + [修复] 对话工作台生图报「Gemini pending with a model run is not supported」：Gemini 3.6+ 渠道不接受同一时刻多个 model run，原来「一张图并发多次请求 + 同一步多个工具调用并发」会撞上该限制整批失败。现在 Gemini 多张图改为串行、同一步工具调用改为逐个执行，并保留「部分失败不丢已得图」的容错。
 + [修复] 补齐并发撞车修复的遗漏路径：电商工作台按张生图（chat / gemini 端点）原用 Promise.all 并发最多 4 张，Gemini/Vertex 渠道多张时同样会触发 pending model run 报错，现改为串行并复用与生图工作台相同的间隔常量；Vertex 连通性探测原并行发 8 个最小请求，可能被渠道整批拒绝导致可用型号被误判为未开通，现改为串行。两处均保留原有容错与错误透传语义。
 + [修复] 对话工作台 edit_image 报 400「Requests ending with a model turn are not supported」：Gemini / Vertex 对 contents 轮次结构校验严格，合并相邻 user turn 时会把 functionResponse 与后续文本挤成 `[functionResponse, text]` 非法边界，历史消息末尾也可能残留 model turn。现在每次请求前统一归一化：剔除空 turn、把 functionResponse 固定排到 turn 末尾（文本在前）、保证以 user 结尾。

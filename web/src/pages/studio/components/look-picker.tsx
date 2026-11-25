@@ -97,7 +97,7 @@ export function LookPicker({ onManageScenes }: { onManageScenes?: () => void }) 
                             <button
                                 type="button"
                                 onClick={() => selectPlatform(platform.id)}
-                                className={cn("flex min-h-8 min-w-0 items-center gap-1 rounded-lg border px-1.5 py-1 text-left transition", active ? "border-primary bg-primary" : "border-border/80 hover:border-foreground/25")}
+                                className={cn("flex min-h-7 min-w-0 items-center gap-1 rounded-lg border px-1.5 py-0.5 text-left transition", active ? "border-primary bg-primary" : "border-border/80 hover:border-foreground/25")}
                             >
                                 <span className="size-2 shrink-0 rounded-full" style={{ background: platform.palettes[0]?.accent ?? "#999" }} />
                                 <span className={cn("min-w-0 flex-1 truncate text-xs", active ? "font-medium text-white" : "text-foreground")}>{platform.name}</span>
@@ -117,7 +117,7 @@ export function LookPicker({ onManageScenes }: { onManageScenes?: () => void }) 
                             <button
                                 type="button"
                                 onClick={() => selectScene(scene.id)}
-                                className={cn("flex min-h-8 min-w-0 items-center gap-1 rounded-lg border px-1.5 py-1 text-left transition", active ? "border-primary bg-primary" : "border-border/80 hover:border-foreground/25")}
+                                className={cn("flex min-h-7 min-w-0 items-center gap-1 rounded-lg border px-1.5 py-0.5 text-left transition", active ? "border-primary bg-primary" : "border-border/80 hover:border-foreground/25")}
                             >
                                 <span className={cn("size-1 shrink-0 rounded-full", fits ? "bg-emerald-500/80" : "bg-transparent")} />
                                 <span className={cn("min-w-0 flex-1 truncate text-xs", active ? "font-medium text-white" : "text-foreground")}>{scene.name}</span>
@@ -133,27 +133,23 @@ export function LookPicker({ onManageScenes }: { onManageScenes?: () => void }) 
             {look.usesReferenceScene ? <p className="mt-1 text-xs leading-4 text-muted-foreground">{t("studio.look.referenceSceneOn")}</p> : null}
             {sceneId === "reference" && !look.usesReferenceScene ? <p className="mt-1 text-xs leading-5 text-muted-foreground">{t("studio.look.referenceSceneEmpty")}</p> : null}
 
-            {/* 联动开关放在摘要上方：先看到「补了什么」，再决定要不要关 */}
-            <div className="mt-2 flex items-center gap-2 rounded-lg border border-border/70 px-2 py-1.5">
-                <Link2 className={cn("size-3 shrink-0", linkScene ? "text-primary" : "text-muted-foreground/50")} />
-                <span className="min-w-0 flex-1">
-                    <span className="block text-xs text-foreground/85">{t("studio.look.link")}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{linkHint}</span>
-                </span>
-                <Switch size="small" checked={linkScene} onChange={setLinkScene} aria-label={t("studio.look.link")} />
-            </div>
-
-            {dressing.matched.length ? (
-                <Tooltip title={dressing.props.join("\n") || t("studio.look.noProps")}>
-                    <p className="mt-1 truncate text-xs leading-4 text-muted-foreground">
-                        {t("studio.look.matched")}{" "}
-                        {dressing.matched
-                            .slice(0, 3)
-                            .map((item) => item.label)
-                            .join(" · ")}
-                    </p>
-                </Tooltip>
-            ) : null}
+            {/* 联动开关兼作道具摘要：具体补了什么放进悬停提示，不再单占一行 */}
+            <Tooltip
+                title={
+                    dressing.props.length
+                        ? [dressing.matched.map((item) => item.label).join(" · "), dressing.props.join("\n")].filter(Boolean).join("\n\n")
+                        : t("studio.look.noProps")
+                }
+            >
+                <div className="mt-2 flex items-center gap-2 rounded-lg border border-border/70 px-2 py-1.5">
+                    <Link2 className={cn("size-3 shrink-0", linkScene ? "text-primary" : "text-muted-foreground/50")} />
+                    <span className="min-w-0 flex-1">
+                        <span className="block text-xs text-foreground/85">{t("studio.look.link")}</span>
+                        <span className="block truncate text-xs text-muted-foreground">{linkHint}</span>
+                    </span>
+                    <Switch size="small" checked={linkScene} onChange={setLinkScene} aria-label={t("studio.look.link")} />
+                </div>
+            </Tooltip>
 
             {/*
              * 三层各自写进提示词什么，不在这里摊开：

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useTranslation } from "react-i18next";
 
 import { ECOM_CATEGORIES, findEcomAngle } from "@/constant/ecom/categories";
+import { useConfirmDelete } from "@/hooks/use-confirm-delete";
 import { sampleMainColor } from "@/lib/ecom/main-color";
 import { cn } from "@/lib/utils";
 import { analyzeProduct } from "@/services/api/ecom";
@@ -19,6 +20,7 @@ const ANGLE_CONFIDENCE_FLOOR = 0.6;
 export function ProductUploader({ config }: { config: AiConfig }) {
     const { t } = useTranslation();
     const { message } = App.useApp();
+    const confirmDelete = useConfirmDelete();
     const inputRef = useRef<HTMLInputElement>(null);
     /**
      * 识别请求的序号。换图时旧请求可能还在路上，它的结果属于上一件产品，
@@ -131,7 +133,22 @@ export function ProductUploader({ config }: { config: AiConfig }) {
                             />
                         </Tooltip>
                         <Tooltip title={t("studio.product.clear")}>
-                            <Button size="small" type="text" className="!h-6 !px-1.5" aria-label={t("studio.product.clear")} danger icon={<Trash2 className="size-3.5" />} onClick={() => setProduct(undefined)} />
+                            <Button
+                                size="small"
+                                type="text"
+                                className="!h-6 !px-1.5"
+                                aria-label={t("studio.product.clear")}
+                                danger
+                                icon={<Trash2 className="size-3.5" />}
+                                onClick={() =>
+                                    confirmDelete({
+                                        title: t("studio.product.clearConfirm"),
+                                        content: t("studio.product.clearConfirmHint"),
+                                        okText: t("studio.product.clear"),
+                                        onOk: () => setProduct(undefined),
+                                    })
+                                }
+                            />
                         </Tooltip>
                     </>
                 ) : null

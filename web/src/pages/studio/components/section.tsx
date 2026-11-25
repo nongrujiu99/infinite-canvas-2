@@ -55,8 +55,8 @@ export function StudioSection({
     );
 
     return (
-        <section className={cn("px-3.5 py-2.5 sm:px-4", className)}>
-            <header className={cn("flex items-center justify-between gap-2", folded ? "" : "mb-2")}>
+        <section className={cn("px-3.5 py-2 sm:px-4", className)}>
+            <header className={cn("flex items-center justify-between gap-2", folded ? "" : "mb-1.5")}>
                 {collapsible ? (
                     <button
                         type="button"

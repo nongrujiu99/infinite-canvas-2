@@ -1,7 +1,9 @@
-import { App } from "antd";
+import { App, Select } from "antd";
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { EcomScene } from "@/constant/ecom/scenes";
+import { useConfirmDelete } from "@/hooks/use-confirm-delete";
 import { createSceneDraft, dirtySceneFields, duplicateScene, uniqueSceneName } from "@/lib/ecom/scene-registry";
 import { cn } from "@/lib/utils";
 import { useAllEcomScenes, useEcomSceneStore } from "@/stores/studio/use-ecom-scene-store";
@@ -27,6 +29,8 @@ const STATUS_FILTERS: { id: StatusFilter; label: string }[] = [
  */
 export function SceneManagerPanel({ config }: { config: AiConfig }) {
     const { message } = App.useApp();
+    const { t } = useTranslation();
+    const confirmDelete = useConfirmDelete();
     const scenes = useAllEcomScenes();
     const overrides = useEcomSceneStore((state) => state.overrides);
     const custom = useEcomSceneStore((state) => state.custom);
@@ -100,35 +104,51 @@ export function SceneManagerPanel({ config }: { config: AiConfig }) {
         }
         if (!current) return;
         if (current.builtIn) {
-            resetScene(current.id);
-        } else {
-            deleteScene(current.id);
-            setEditingId(null);
+            confirmDelete({
+                title: t("studio.manage.sceneResetTitle", { name: current.name }),
+                content: t("studio.manage.sceneResetHint"),
+                okText: t("studio.manage.restore"),
+                onOk: () => resetScene(current.id),
+            });
+            return;
         }
+        confirmDelete({
+            title: t("studio.manage.sceneDeleteTitle", { name: current.name }),
+            content: t("studio.manage.sceneDeleteHint"),
+            okText: t("studio.manage.deleteScene"),
+            onOk: () => {
+                deleteScene(current.id);
+                setEditingId(null);
+            },
+        });
     };
 
     return (
         <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[320px_1fr]">
             <aside className="flex min-h-0 flex-col border-b border-border md:border-b-0 md:border-r">
-                <div className="space-y-2 border-b border-border p-3">
+                <div className="space-y-1.5 border-b border-border p-3">
                     <div className="flex items-center gap-2">
                         <span className="flex-1 text-xs text-muted-foreground">共 {scenes.length} 个场景</span>
                         <button type="button" className="rounded-lg border border-border px-2 py-1 text-xs text-foreground hover:border-primary hover:text-primary" onClick={handleCreate}>
                             新建场景
                         </button>
                     </div>
-                    <input
-                        className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:border-primary"
-                        placeholder="搜索场景名称或承托物"
-                        value={keyword}
-                        onChange={(event) => setKeyword(event.target.value)}
-                    />
-                    <div className="flex flex-wrap gap-1">
-                        {STATUS_FILTERS.map((item) => (
-                            <button key={item.id} type="button" className={cn("rounded-lg px-2 py-0.5 text-xs", status === item.id ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground")} onClick={() => setStatus(item.id)}>
-                                {item.label}
-                            </button>
-                        ))}
+                    <div className="flex items-center gap-2">
+                        <input
+                            className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:border-primary"
+                            placeholder="搜索场景名称或承托物"
+                            value={keyword}
+                            onChange={(event) => setKeyword(event.target.value)}
+                        />
+                        <Select
+                            size="small"
+                            className="shrink-0"
+                            style={{ width: 88 }}
+                            value={status}
+                            onChange={setStatus}
+                            options={STATUS_FILTERS.map((item) => ({ value: item.id, label: item.label }))}
+                            aria-label="筛选场景状态"
+                        />
                     </div>
                 </div>
 
@@ -142,7 +162,7 @@ export function SceneManagerPanel({ config }: { config: AiConfig }) {
                             <button
                                 key={scene.id}
                                 type="button"
-                                className={cn("mb-1 w-full rounded-lg border px-2.5 py-2 text-left transition", active ? "border-primary bg-primary/5" : "border-transparent hover:border-border hover:bg-muted/50")}
+                                className={cn("mb-0.5 w-full rounded-lg border px-2.5 py-1.5 text-left transition", active ? "border-primary bg-primary/5" : "border-transparent hover:border-border hover:bg-muted/50")}
                                 onClick={() => {
                                     setPending(null);
                                     setEditingId(scene.id);
@@ -209,7 +229,7 @@ export function SceneManagerPanel({ config }: { config: AiConfig }) {
                                     setPending(null);
                                     setEditorKey((prev) => prev + 1);
                                 }}
-                                onReset={handleReset}
+                                onReset={pending ? undefined : handleReset}
                             />
                         )}
                     </>

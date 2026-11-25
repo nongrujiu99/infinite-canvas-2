@@ -239,7 +239,7 @@ export function SceneEditor({ scene, dirtyFields, onSave, onCancel, onReset, con
 
             <footer className="flex items-center justify-between gap-2 border-t border-border px-4 py-3">
                 <div>
-                    {scene.builtIn && onReset ? (
+                    {scene.builtIn && onReset && dirtyFields.length ? (
                         <button type="button" className="rounded-lg px-2 py-1.5 text-xs text-muted-foreground hover:text-destructive" onClick={onReset}>
                             恢复默认
                         </button>

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { PromptTemplateDialog, type PromptTemplateDraft } from "@/components/prompts/prompt-template-dialog";
+import { useConfirmDelete } from "@/hooks/use-confirm-delete";
 import { parseAspectRatio } from "@/lib/media-size";
 import { cn } from "@/lib/utils";
 import { useEcomStudioStore, type StudioResult } from "@/stores/studio/use-ecom-studio-store";
@@ -194,7 +195,8 @@ function ResultImage({ item, dimmed, ready }: { item: StudioResult; dimmed: bool
 
 export function ResultGrid() {
     const { t } = useTranslation();
-    const { message, modal } = App.useApp();
+    const { message } = App.useApp();
+    const confirmDelete = useConfirmDelete();
     const results = useEcomStudioStore((state) => state.results);
     const resultsReady = useEcomStudioStore((state) => state.resultsReady);
     const generating = useEcomStudioStore((state) => state.generating);
@@ -250,23 +252,19 @@ export function ResultGrid() {
      * 所以和提示词库、素材库一样先确认一次。
      */
     const confirmRemove = (item: StudioResult) => {
-        modal.confirm({
+        confirmDelete({
             title: t("studio.result.removeConfirm"),
-            content: t("studio.result.removeConfirmHint"),
+            content: t("studio.result.removeConfirmHint", { name: `${item.styleName} · ${item.ratio}` }),
             okText: t("studio.result.remove"),
-            okButtonProps: { danger: true },
-            cancelText: t("common.cancel"),
             onOk: () => removeResult(item.id),
         });
     };
 
     const confirmClear = () => {
-        modal.confirm({
+        confirmDelete({
             title: t("studio.result.clearConfirm"),
             content: t("studio.result.clearConfirmHint", { count: results.length }),
             okText: t("studio.result.clear"),
-            okButtonProps: { danger: true },
-            cancelText: t("common.cancel"),
             onOk: clearResults,
         });
     };

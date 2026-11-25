@@ -1,7 +1,9 @@
-import { App } from "antd";
+import { App, Select } from "antd";
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { ECOM_STYLE_TAGS, type EcomStyle, type EcomStyleTag } from "@/constant/ecom/styles";
+import { useConfirmDelete } from "@/hooks/use-confirm-delete";
 import { createStyleDraft, dirtyStyleFields, duplicateStyle } from "@/lib/ecom/style-registry";
 import { cn } from "@/lib/utils";
 import { useAllEcomStyles, useEcomStyleStore } from "@/stores/studio/use-ecom-style-store";
@@ -46,6 +48,8 @@ export type StyleManagerPanelProps = {
  */
 export function StyleManagerPanel({ config }: StyleManagerPanelProps) {
     const { message } = App.useApp();
+    const { t } = useTranslation();
+    const confirmDelete = useConfirmDelete();
     const styles = useAllEcomStyles();
     const overrides = useEcomStyleStore((state) => state.overrides);
     const custom = useEcomStyleStore((state) => state.custom);
@@ -115,29 +119,52 @@ export function StyleManagerPanel({ config }: StyleManagerPanelProps) {
         }
         if (!current) return;
         if (current.builtIn) {
-            resetStyle(current.id);
-        } else {
-            deleteStyle(current.id);
-            setEditingId(null);
+            confirmDelete({
+                title: t("studio.manage.styleResetTitle", { name: current.name }),
+                content: t("studio.manage.styleResetHint"),
+                okText: t("studio.manage.restore"),
+                onOk: () => resetStyle(current.id),
+            });
+            return;
         }
+        confirmDelete({
+            title: t("studio.manage.styleDeleteTitle", { name: current.name }),
+            content: t("studio.manage.styleDeleteHint"),
+            okText: t("studio.manage.deleteStyle"),
+            onOk: () => {
+                deleteStyle(current.id);
+                setEditingId(null);
+            },
+        });
     };
 
     return (
         <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[320px_1fr]">
             <aside className="flex min-h-0 flex-col border-b border-border md:border-b-0 md:border-r">
-                <div className="space-y-2 border-b border-border p-3">
+                <div className="space-y-1.5 border-b border-border p-3">
                     <div className="flex items-center gap-2">
                         <span className="flex-1 text-xs text-muted-foreground">共 {styles.length} 套配方</span>
                         <button type="button" className="rounded-lg border border-border px-2 py-1 text-xs text-foreground hover:border-primary hover:text-primary" onClick={handleCreate}>
                             新建风格
                         </button>
                     </div>
-                    <input
-                        className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:border-primary"
-                        placeholder="搜索风格名称或场景"
-                        value={keyword}
-                        onChange={(event) => setKeyword(event.target.value)}
-                    />
+                    <div className="flex items-center gap-2">
+                        <input
+                            className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:border-primary"
+                            placeholder="搜索风格名称或场景"
+                            value={keyword}
+                            onChange={(event) => setKeyword(event.target.value)}
+                        />
+                        <Select
+                            size="small"
+                            className="shrink-0"
+                            style={{ width: 88 }}
+                            value={status}
+                            onChange={setStatus}
+                            options={STATUS_FILTERS.map((item) => ({ value: item.id, label: item.label }))}
+                            aria-label="筛选配方状态"
+                        />
+                    </div>
                     <div className="flex flex-wrap gap-1">
                         <button type="button" className={cn("rounded-full border px-2 py-0.5 text-xs", tag === "all" ? "border-primary text-primary" : "border-border text-muted-foreground")} onClick={() => setTag("all")}>
                             全部标签
@@ -145,13 +172,6 @@ export function StyleManagerPanel({ config }: StyleManagerPanelProps) {
                         {ECOM_STYLE_TAGS.map((item) => (
                             <button key={item} type="button" className={cn("rounded-full border px-2 py-0.5 text-xs", tag === item ? "border-primary text-primary" : "border-border text-muted-foreground")} onClick={() => setTag(item)}>
                                 {item}
-                            </button>
-                        ))}
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                        {STATUS_FILTERS.map((item) => (
-                            <button key={item.id} type="button" className={cn("rounded-lg px-2 py-0.5 text-xs", status === item.id ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground")} onClick={() => setStatus(item.id)}>
-                                {item.label}
                             </button>
                         ))}
                     </div>
@@ -167,7 +187,7 @@ export function StyleManagerPanel({ config }: StyleManagerPanelProps) {
                             <button
                                 key={style.id}
                                 type="button"
-                                className={cn("mb-1 w-full rounded-lg border px-2.5 py-2 text-left transition", active ? "border-primary bg-primary/5" : "border-transparent hover:border-border hover:bg-muted/50")}
+                                className={cn("mb-0.5 w-full rounded-lg border px-2.5 py-1.5 text-left transition", active ? "border-primary bg-primary/5" : "border-transparent hover:border-border hover:bg-muted/50")}
                                 onClick={() => {
                                     setPending(null);
                                     setEditingId(style.id);
@@ -221,7 +241,7 @@ export function StyleManagerPanel({ config }: StyleManagerPanelProps) {
                                 setPending(null);
                                 setEditorKey((prev) => prev + 1);
                             }}
-                            onReset={handleReset}
+                            onReset={pending ? undefined : handleReset}
                         />
                     </>
                 ) : (

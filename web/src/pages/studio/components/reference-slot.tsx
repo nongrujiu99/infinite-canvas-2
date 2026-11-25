@@ -4,6 +4,7 @@ import { nanoid } from "nanoid";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useConfirmDelete } from "@/hooks/use-confirm-delete";
 import { blobToDataUrl, createImageThumbnail } from "@/lib/image-thumbnail";
 import { styleFromDigests } from "@/lib/ecom/style-registry";
 import { cn } from "@/lib/utils";
@@ -34,6 +35,7 @@ function digestSummary(digest: StudioReference["digest"]) {
 export function ReferenceSlot({ config }: { config: AiConfig }) {
     const { t } = useTranslation();
     const { message } = App.useApp();
+    const confirmDelete = useConfirmDelete();
     const inputRef = useRef<HTMLInputElement>(null);
     const runningRef = useRef(new Set<string>());
     const [uploading, setUploading] = useState(false);
@@ -207,7 +209,14 @@ export function ReferenceSlot({ config }: { config: AiConfig }) {
                                 ) : null}
                                 <button
                                     type="button"
-                                    onClick={() => removeReference(item.image.id)}
+                                    onClick={() =>
+                                        confirmDelete({
+                                            title: t("studio.reference.removeConfirm"),
+                                            content: t("studio.reference.removeConfirmHint"),
+                                            okText: t("studio.reference.remove"),
+                                            onOk: () => removeReference(item.image.id),
+                                        })
+                                    }
                                     aria-label={t("studio.reference.remove")}
                                     className="flex size-6 shrink-0 items-center justify-center rounded-lg text-muted-foreground opacity-60 transition hover:bg-muted hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:outline-none"
                                 >

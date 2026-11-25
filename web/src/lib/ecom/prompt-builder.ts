@@ -72,18 +72,6 @@ export type BuildEcomPromptInput = {
     subjectBox?: EcomSubjectBox | null;
     /** 输入图已经按框合成过（产品已在正确位置），此时构图块改为「保持这个布局」而不是「摆成这个布局」。 */
     framingLocked?: boolean;
-    /**
-     * [Platform look] 区块正文：这套画面属于哪个平台的审美语言（光比、饱和、留白、修图程度）。
-     * 空串等于不下发，提示词与加平台层之前逐字一致。
-     */
-    platformNote?: string;
-    /**
-     * [Scene props] 区块正文：从产品材质与品类推导出的场景道具。
-     * 空串等于不下发——影棚场景和亚马逊这类零道具组合本来就没有这段。
-     */
-    propsNote?: string;
-    /** 追加到 [Color] 末尾的明暗平衡提示。空串等于不下发。 */
-    colorNotes?: string;
 };
 
 /** 补充描述的字数上限。再长也不该出现：多出来的通常是自相矛盾的要求。 */
@@ -124,7 +112,7 @@ export function looksLikeProductEdit(text?: string) {
     return PRODUCT_EDIT_HINTS.some((pattern) => pattern.test(value));
 }
 
-export function buildEcomPrompt({ analysis, style, angle, palette, digests = [], anglePolicy = "keep", withReferenceImage = false, showRiser = false, extraPrompt = "", frameRatio = "1:1", subjectScale = "auto", subjectAnchor = "center", subjectBox = null, framingLocked = false, platformNote = "", propsNote = "", colorNotes = "" }: BuildEcomPromptInput) {
+export function buildEcomPrompt({ analysis, style, angle, palette, digests = [], anglePolicy = "keep", withReferenceImage = false, showRiser = false, extraPrompt = "", frameRatio = "1:1", subjectScale = "auto", subjectAnchor = "center", subjectBox = null, framingLocked = false }: BuildEcomPromptInput) {
     const productLabel = imageReferenceLabel(0);
     const referenceLabel = imageReferenceLabel(1);
     const angleSpec = findEcomAngle(angle);
@@ -262,16 +250,12 @@ export function buildEcomPrompt({ analysis, style, angle, palette, digests = [],
         // 紧跟机位：取景（多大、放哪）与机位是同一层的画面指令，也方便它压过后面的 [Composition]
         ...(framingBlock ? [framingBlock] : []),
         ...(scaleHint ? [`[Scale]\nReal-world size: ${scaleHint}. Sell that scale through the support surface, nearby props and depth of field. Never render it at appliance scale, and never shrink it to a miniature.`] : []),
-        // 平台层在场景层之前：先说清「这是哪一类图」，场景细节才不会盖过平台感
-        ...(platformNote.trim() ? [platformNote.trim()] : []),
         `[Scene]\n${style.scene}${sceneText ? ` ${sceneText}` : ""}\nScene elements stay behind and around ${multiItem ? "the group" : "the product"}, never covering ${multiItem ? "any unit's" : "its"} front face.`,
         supportBlock,
-        // 紧接场景块：道具是场景的一部分，离开场景描述就没有确定的位置关系
-        ...(propsNote.trim() ? [propsNote.trim()] : []),
         // 放在场景块之后、光线块之前：位置就在它要修饰的内容旁边，模型不会把它当成全局改图指令
         ...(extraBlock ? [extraBlock] : []),
         `[Lighting]\n${style.lighting}${lightingText ? ` ${lightingText}` : ""}`,
-        `[Color]\nKeep ${multiItem ? "every unit's body color" : "the product body color"} exactly as in ${productLabel}${analysis.mainColor ? ` (${analysis.mainColor})` : ""}; do not shift ${multiItem ? "their hue" : "its hue"}, saturate ${multiItem ? "them" : "it"} or add gradients onto ${multiItem ? "them" : "it"}.${colorAnchorSentence}\nMulti-part colouring must survive: if the product has a differently coloured base, panel, trim or keycap set, keep every part in its own original colour and never pull those parts toward the environment palette.\nEnvironment: ${envPalette.main} dominant, ${envPalette.sub} secondary, ${envPalette.accent} accent.${colorNotes.trim() ? `\n${colorNotes.trim()}` : ""}`,
+        `[Color]\nKeep ${multiItem ? "every unit's body color" : "the product body color"} exactly as in ${productLabel}${analysis.mainColor ? ` (${analysis.mainColor})` : ""}; do not shift ${multiItem ? "their hue" : "its hue"}, saturate ${multiItem ? "them" : "it"} or add gradients onto ${multiItem ? "them" : "it"}.${colorAnchorSentence}\nMulti-part colouring must survive: if the product has a differently coloured base, panel, trim or keycap set, keep every part in its own original colour and never pull those parts toward the environment palette.\nEnvironment: ${envPalette.main} dominant, ${envPalette.sub} secondary, ${envPalette.accent} accent.`,
         `[Composition]\n${compositionText || style.composition}`,
     ];
     if (textureText) blocks.push(`[Env surface]\n${textureText} — applies to the background and support surface only, never to the product.`);

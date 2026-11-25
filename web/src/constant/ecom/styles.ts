@@ -336,6 +336,13 @@ export const ECOM_STYLE_FIELD_MAP: { field: EcomStyleField; label: string; block
 
 export const ECOM_STYLE_TAGS: EcomStyleTag[] = ["清新活力", "简约时尚", "干净", "科技感"];
 
+/**
+ * 默认配方：平台与场景移除后，视觉配方是唯一的观感来源，
+ * 首次进来必须有确定的一套，否则生成按钮会一直是灰的。
+ * 选「纯净白底」是因为它的画面最中性、最少假设，也最接近主图的标准交付。
+ */
+export const ECOM_DEFAULT_STYLE_ID = "clean-white";
+
 export function findBuiltInStyle(id: string) {
     return ECOM_STYLES.find((item) => item.id === id);
 }

@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { EcomCategoryId } from "@/constant/ecom/categories";
 import type { EcomStyleField } from "@/constant/ecom/styles";
 import { sortStylesByCategory } from "@/lib/ecom/style-match";
+import { useEcomStyle } from "@/lib/ecom/use-style";
 import { cn } from "@/lib/utils";
 import { useActiveEcomStyles } from "@/stores/studio/use-ecom-style-store";
 import { useEcomStudioStore } from "@/stores/studio/use-ecom-studio-store";
@@ -17,16 +18,16 @@ import { SectionManageButton, StudioSection } from "./section";
 const COVERABLE: EcomStyleField[] = ["scene", "lighting", "composition", "palettes"];
 
 /**
- * 自定义视觉配方。
+ * 视觉配方。
  *
- * 这一层是「整包替换」：一套配方自带场景、光、构图、配色与关键词。
- * 平台 × 场景组合已经能覆盖绝大多数需求，所以这里排在最后，
- * 只有需要把某套固定观感反复复用时才用得上。
+ * 平台与场景移除后，这里是画面唯一的来源：一套配方自带场景、光、构图、配色与关键词。
+ * 没选过时由 useEcomStyle 解析出默认配方，所以界面高亮的始终是「实际会用的那套」，
+ * 而不是「用户点过的那套」——两者在配方被删掉后会不一致。
  */
 export function StyleGrid({ categoryId, coveredFields, onOpenManager }: { categoryId?: EcomCategoryId; coveredFields: EcomStyleField[]; onOpenManager: () => void }) {
     const { t } = useTranslation();
     const styles = useActiveEcomStyles();
-    const styleId = useEcomStudioStore((state) => state.styleId);
+    const { style: effective } = useEcomStyle();
     const paletteIndex = useEcomStudioStore((state) => state.paletteIndex);
     const showRiser = useEcomStudioStore((state) => state.showRiser);
     const selectStyle = useEcomStudioStore((state) => state.selectStyle);
@@ -34,25 +35,24 @@ export function StyleGrid({ categoryId, coveredFields, onOpenManager }: { catego
     const setShowRiser = useEcomStudioStore((state) => state.setShowRiser);
 
     const sorted = useMemo(() => sortStylesByCategory(styles, categoryId), [categoryId, styles]);
-    const current = sorted.find((item) => item.id === styleId);
+    const current = effective;
     const covered = coveredFields.filter((field) => COVERABLE.includes(field));
     // 配方是整包，复制出来就是「它到底把画面定成了什么样」
     const recipeSections = current
         ? [
-              { key: "scene", label: t("studio.look.detailScene"), text: current.scene },
-              { key: "light", label: t("studio.look.detailLight"), text: current.lighting },
-              { key: "composition", label: t("studio.look.detailComposition"), text: current.composition },
-              { key: "keywords", label: t("studio.look.detailKeywords"), text: current.keywords.join(", ") },
+              { key: "scene", label: t("studio.recipe.scene"), text: current.scene },
+              { key: "light", label: t("studio.recipe.light"), text: current.lighting },
+              { key: "composition", label: t("studio.recipe.composition"), text: current.composition },
+              { key: "keywords", label: t("studio.recipe.keywords"), text: current.keywords.join(", ") },
           ]
         : [];
 
     return (
         <StudioSection
-            index="03"
+            index="02"
             title={t("studio.style.titleCustom")}
             collapsible
             collapseKey="recipe"
-            defaultCollapsed
             actions={
                 <>
                     <CopyPromptButton sections={recipeSections} />
@@ -65,11 +65,11 @@ export function StyleGrid({ categoryId, coveredFields, onOpenManager }: { catego
             {/*
              * 配方是「看一眼就知道出图长什么样」的东西，所以给的是缩略图而不是色条。
              * 两列卡片的密度：名字 4–5 个字，两列各 140px 左右放得下；再大的话
-             * 可选功能的视觉重量就超过主路径（平台 × 场景）了。
+             * 配方的视觉重量不该压过产品图与结果。
              */}
             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-2">
                 {sorted.map((style) => {
-                    const active = style.id === styleId;
+                    const active = style.id === current?.id;
                     const palette = style.palettes[paletteIndex] ?? style.palettes[0];
                     return (
                         <Tooltip key={style.id} title={style.tags.join(" · ")} mouseEnterDelay={0.4}>
@@ -145,9 +145,7 @@ export function StyleGrid({ categoryId, coveredFields, onOpenManager }: { catego
 
                     {/* 配方原文的整段内容走标题行的复制按钮，底部不再常驻入口 */}
                 </>
-            ) : (
-                <p className="mt-2 text-xs leading-5 text-muted-foreground">{t("studio.style.customIdle")}</p>
-            )}
+            ) : null}
         </StudioSection>
     );
 }

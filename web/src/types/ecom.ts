@@ -73,31 +73,6 @@ export type EcomSubjectBox = { cx: number; cy: number; w: number };
  * 字段与 EcomStyle 同名，缺省表示模型没给出可用值，由 createStyleDraft 兜底，
  * 这样「识别不全」只会退回默认值，不会产出半套风格。
  */
-/**
- * 场景参考图的拆解结果。
- *
- * 与风格拆解的区别：风格描述的是「审美」（光比、构图、配色），
- * 场景描述的是「地点」（承托面、背景、光源、交代地点的道具）。
- * 所以这里没有配色和构图，只有物理环境。
- */
-export type EcomSceneDigest = {
-    name?: string;
-    note?: string;
-    /** 行为归类：内置场景 id，决定规则怎么套用。 */
-    family?: string;
-    surfaceMaterial?: string;
-    surfaceNoun?: string;
-    surfaceNote?: string;
-    backdrop?: string;
-    /** 背景里那件「能认出来的器具」，用来交代地点；平台可以要求整段拿掉。 */
-    backdropDetail?: string;
-    lightSource?: string;
-    depth?: string;
-    props?: string[];
-    fitCategories?: EcomCategoryId[];
-    avoid?: string[];
-};
-
 export type EcomStyleDigest = {
     name?: string;
     note?: string;

@@ -43,8 +43,8 @@ export type StyleManagerPanelProps = {
 /**
  * 视觉配方管理（内容区）。
  *
- * 外壳（遮罩、标题、页签）由 VisualManager 提供：配方和场景是同一件事的两个维度，
- * 放在同一个弹窗里切页签，比开两个入口更符合「管理我的素材库」的心智。
+ * 外壳（遮罩、标题）由 VisualManager 提供：配方是画面唯一的来源，
+ * 管理入口也只剩这一个，不再切页签。
  */
 export function StyleManagerPanel({ config }: StyleManagerPanelProps) {
     const { message } = App.useApp();

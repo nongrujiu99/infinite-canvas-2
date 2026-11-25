@@ -15,7 +15,7 @@ import { useSectionCollapseStore } from "@/stores/studio/use-section-collapse-st
  *
  * collapsible 只给「定一次就不动」的选型区块：标题整行可点，
  * 收起后只剩一行序号与标题，把高度让给出图结果。默认不收起——
- * 第一次用的人得先看见有哪些平台和场景。
+ * 第一次用的人得先看见有哪些配方可选。
  */
 export function StudioSection({
     index,

@@ -14,11 +14,11 @@ export type PromptSection = {
 /**
  * 把这一层「实际下发进提示词的内容」整段复制。
  *
- * 它回答的问题只有一个：换了平台 / 换了配方，到底有没有生效。
+ * 它回答的问题只有一个：换了配方或加了参考图，到底有没有生效。
  * 为了这一个动作在每块底部常驻两行折叠入口，和把选型区折叠起来让位给结果的方向相反，
  * 展开后还是四大段英文——所以收进标题行的一枚图标：平时几乎看不见，要查时一键取原文。
  *
- * 复制内容带段名（`[平台审美语言]` 之类），贴到对话里仍分得清哪段属于哪层。
+ * 复制内容带段名（`[Scene]`、`[Lighting]` 之类），贴到对话里仍分得清哪段属于哪层。
  * 拿不到内容（整层被让位）时按钮不出现，点开是空的比没有更让人困惑。
  */
 export function CopyPromptButton({ sections, className }: { sections: PromptSection[]; className?: string }) {
@@ -39,11 +39,11 @@ export function CopyPromptButton({ sections, className }: { sections: PromptSect
     };
 
     return (
-        <Tooltip title={copied ? t("studio.look.detailCopied") : t("studio.look.detailCopyHint")}>
+        <Tooltip title={copied ? t("studio.recipe.copied") : t("studio.recipe.copyHint")}>
             <button
                 type="button"
                 onClick={() => void copy()}
-                aria-label={t("studio.look.detailCopyHint")}
+                aria-label={t("studio.recipe.copyHint")}
                 className={cn("flex size-6 items-center justify-center rounded-lg text-muted-foreground/40 transition hover:bg-muted hover:text-foreground", className)}
             >
                 {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}

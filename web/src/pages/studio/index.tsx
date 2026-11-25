@@ -10,7 +10,7 @@ import { composeFramedProduct } from "@/lib/ecom/frame-compose";
 import { describeSubjectBox, displaySubjectBox } from "@/lib/ecom/framing";
 import { buildEcomPrompt, normalizeExtraPrompt } from "@/lib/ecom/prompt-builder";
 import { paletteOf, pickPaletteForProduct } from "@/lib/ecom/style-match";
-import { useEcomLook } from "@/lib/ecom/use-look";
+import { useEcomStyle } from "@/lib/ecom/use-style";
 import { adaptMediaSizeToModel, imageSizePresets, parsePixelSize } from "@/lib/media-size";
 import { cn } from "@/lib/utils";
 import { digestAngleOf } from "@/services/api/ecom";
@@ -20,21 +20,18 @@ import { digestsOf, useEcomStudioStore } from "@/stores/studio/use-ecom-studio-s
 import { isModelChannelConfigured, modelOptionName, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
 import { ExtraPromptField } from "./components/extra-prompt-field";
-import { LookPicker } from "./components/look-picker";
 import { ProductUploader } from "./components/product-uploader";
 import { ReferenceSlot } from "./components/reference-slot";
 import { ResultGrid } from "./components/result-grid";
 import { StudioSettings } from "./components/studio-settings";
 import { StyleGrid, styleCoveredFields } from "./components/style-grid";
-import { VisualManager, type VisualManagerTab } from "./components/visual-manager";
+import { VisualManager } from "./components/visual-manager";
 
 export default function EcomStudioPage() {
     const { t } = useTranslation();
     const { message } = App.useApp();
     const config = useEffectiveConfig();
     const [managerOpen, setManagerOpen] = useState(false);
-    /** 弹窗默认页签：从「管理风格」进来是配方，从「管理场景」进来是场景。 */
-    const [managerTab, setManagerTab] = useState<VisualManagerTab>("style");
     const abortRef = useRef<AbortController | null>(null);
 
     const productImage = useEcomStudioStore((state) => state.productImage);
@@ -65,12 +62,8 @@ export default function EcomStudioPage() {
     const setLastEndpoint = useEcomStudioStore((state) => state.setLastEndpoint);
 
     const digests = useMemo(() => digestsOf(references), [references]);
-    /*
-     * 两层合成：平台决定审美语言，场景决定地点，属性联动决定场景里还有什么。
-     * 用户显式挑了一套自定义配方时，它整体覆盖前两者——这是有意为之，
-     * 否则「配方自带纯白背景」和「场景选了窗边」会同时写进提示词，模型只能挑一条听。
-     */
-    const { look, effectiveStyle: style, customStyle, notes } = useEcomLook();
+    // 视觉配方是画面唯一的来源：没选过用默认配方，选中的被删掉也会回退默认
+    const { style } = useEcomStyle();
 
     // 参考图给出机位时预填目标机位，但不强行改策略
     const referenceAngleId = useMemo(() => digestAngleOf(digests)?.id, [digests]);
@@ -144,10 +137,6 @@ export default function EcomStudioPage() {
                 subjectAnchor,
                 subjectBox: composed ? activeFraming : subjectBox,
                 framingLocked,
-                // 平台 × 场景路径才有这三段；用自定义配方时全部为空串，提示词与旧版一致
-                platformNote: notes.platformNote,
-                propsNote: notes.propsNote,
-                colorNotes: notes.colorNotes,
             });
 
             // 只有模型支持多图时才把参考图一起提交，否则只发产品图，任何 edit 模型都能用
@@ -221,7 +210,6 @@ export default function EcomStudioPage() {
         setLastEndpoint,
         showRiser,
         style,
-        notes,
         t,
         targetAngle,
         withReferenceImage,
@@ -235,9 +223,7 @@ export default function EcomStudioPage() {
     const angleLabel = anglePolicy === "change" && targetAngle ? findEcomAngle(targetAngle)?.name : undefined;
     // 构图动过才写进摘要，默认「自动」时摘要与以前一样
     const framingLabel = activeFraming ? t("studio.settings.occupancyRecap", { value: describeSubjectBox(activeFraming) }) : "";
-    // 摘要用「配方名」而不是风格名：两条路径的名字要能一眼区分自己走的是哪条
-    const lookLabel = customStyle ? customStyle.name : `${look.platform.name} · ${look.scene.name}`;
-    const recap = [lookLabel, angleLabel ?? t("studio.settings.keepAngle"), ratio, scale.toUpperCase(), `×${count}`, framingLabel].filter(Boolean).join("  ·  ");
+    const recap = [style?.name ?? "", angleLabel ?? t("studio.settings.keepAngle"), ratio, scale.toUpperCase(), `×${count}`, framingLabel].filter(Boolean).join("  ·  ");
     // 补充描述并进摘要行：正文已在输入框里，这里只留一个「已带上」的标记，悬停可看全文
     const extraText = normalizeExtraPrompt(extraPrompt);
     const recapTitle = extraText ? `${recap}\n${t("studio.style.extra")}：${extraText}` : recap;
@@ -284,13 +270,11 @@ export default function EcomStudioPage() {
                                 <div className="grid sm:min-h-full sm:grid-cols-2 sm:divide-x sm:divide-border">
                                     <div className="flex min-w-0 flex-col divide-y divide-border">
                                         <ProductUploader config={config} />
-                                        {/* 平台 × 场景是主路径；自定义配方排在它下面，选了才生效 */}
-                                        <LookPicker onManageScenes={() => { setManagerTab("scene"); setManagerOpen(true); }} />
-                                        <StyleGrid categoryId={analysis?.category} coveredFields={coveredFields} onOpenManager={() => { setManagerTab("style"); setManagerOpen(true); }} />
+                                        <StyleGrid categoryId={analysis?.category} coveredFields={coveredFields} onOpenManager={() => setManagerOpen(true)} />
                                         {/*
                                          * 手写补充独立成块，不挂在 02 里。
                                          * 它进的是 [Operator notes]，四条生成路径共用，作用域只到场景层；
-                                         * 放在 02 会让人以为只对平台场景生效，02 一折叠还会把它一起收走。
+                                         * 放进配方区块会让人以为它只对配方生效，区块一折叠还会把它一起收走。
                                          */}
                                         <div className="px-3.5 py-2.5 sm:px-4">
                                             <ExtraPromptField bare />
@@ -357,7 +341,7 @@ export default function EcomStudioPage() {
                         </div>
                     </div>
 
-                    <VisualManager open={managerOpen} onClose={() => setManagerOpen(false)} config={config} tab={managerTab} onTabChange={setManagerTab} />
+                    <VisualManager open={managerOpen} onClose={() => setManagerOpen(false)} config={config} />
                 </div>
             </div>
         </div>

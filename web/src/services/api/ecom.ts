@@ -1,9 +1,8 @@
 import { ECOM_ANGLES, ECOM_CATEGORIES, findEcomAngle, findEcomCategory, type EcomAngleId, type EcomCategoryId } from "@/constant/ecom/categories";
-import { ECOM_SCENES } from "@/constant/ecom/scenes";
 import { ECOM_STYLE_TAGS, type EcomPalette, type EcomStyleTag } from "@/constant/ecom/styles";
 import { imageToDataUrl } from "@/services/image-storage";
 import { resolveModelForCapability, type AiConfig } from "@/stores/use-config-store";
-import type { EcomProductAnalysis, EcomReferenceDigest, EcomReferenceMode, EcomSceneDigest, EcomStyleDigest } from "@/types/ecom";
+import type { EcomProductAnalysis, EcomReferenceDigest, EcomReferenceMode, EcomStyleDigest } from "@/types/ecom";
 import type { ReferenceImage } from "@/types/image";
 import { requestImageQuestion, type AiTextMessage } from "./image";
 
@@ -431,80 +430,4 @@ export async function analyzeStyle(config: AiConfig, image: ReferenceImage, opti
     };
     // 没有场景也没有光线，等于没读出可用风格，宁可让用户重传也不要存一个空壳
     return digest.scene || digest.lighting ? digest : null;
-}
-
-/** 可以作为行为归类的内置场景 id：参考图场景的环境来自参考图，不能当模板。 */
-const SCENE_FAMILY_IDS = ECOM_SCENES.filter((scene) => scene.id !== "reference").map((scene) => scene.id);
-
-/**
- * 场景参考图识别。
- *
- * 与风格识别的差别在「问什么」：风格要的是审美语法（光比、构图、配色），
- * 场景要的是地点本身（承托面、背景、光源、交代地点的道具）。
- * 同一个地点可以套任何平台审美，所以这里绝不问平台相关的东西。
- */
-function buildScenePrompt() {
-    return [
-        "You are turning ONE reference photo into a reusable physical SETTING for an e-commerce product retouching pipeline.",
-        "The product in the photo is a placeholder. Ignore it completely: not its category, not its colour, not its branding, not its shape.",
-        "Describe only the place around it: what a product would rest on, what is behind it, where the light comes from, and which ordinary objects establish that place.",
-        "Return exactly one JSON object. No markdown, no code fences, no commentary before or after.",
-        "",
-        "JSON shape:",
-        `{
-  "name": 2-6 Chinese characters naming the place, e.g. "出租屋书桌" / "露营天幕旁",
-  "note": one Chinese sentence under 30 characters on when to use this place,
-  "family": one id from the place list below — the built-in place whose physical behaviour is closest,
-  "surfaceMaterial": English adjective phrase for the material of the resting surface, e.g. "chipped white laminate",
-  "surfaceNoun": English bare noun for what the product rests on, e.g. "desk" / "coffee table" / "windowsill",
-  "surfaceNote": short English modifier without a leading preposition, or "",
-  "backdrop": one English phrase for the material and tone of what stands closest behind the product, with no furniture and no equipment in it, e.g. "a plain matte painted wall standing close behind",
-  "backdropDetail": one short English noun phrase for the single most telling object that says where this is (a monitor edge, a dish rack, a coat hook), or "" if the place has none,
-  "lightSource": one short English sentence on what light exists in this place and from which direction — no softness, no contrast, no colour temperature, those belong to the platform,
-  "depth": one English sentence on depth of field and how the space reads,
-  "props": 1-3 short English noun phrases for the ordinary objects that establish this place,
-  "fitCategories": 1-4 category ids from the list below,
-  "avoid": 1-3 short English phrases naming what would break this place
-}`,
-        "",
-        "Place ids:",
-        ...ECOM_SCENES.filter((scene) => scene.id !== "reference").map((scene) => `- ${scene.id}: ${scene.name} — a product would rest on "${scene.surfaceNoun}"`),
-        "",
-        "Category ids:",
-        ...ECOM_CATEGORIES.map((item) => `- ${item.id}: ${item.prompt}`),
-        "",
-        "Rules:",
-        '- "surfaceMaterial" is an adjective phrase only, never a noun; "surfaceNoun" is a bare noun with no article and no material — the two are joined later as "material + noun".',
-        "- Never name the product in any field, and never list a second copy of the product as a prop.",
-        '- "props" are the objects that tell you where you are (a mug, a folded towel, a coiled cable, a book). No brands, no readable text, no people, no food mess.',
-        '- "family" must be an existing place id, never a new name. A seamless paper or fabric backdrop means "studio".',
-        '- "backdrop" is only the material and tone of what stands behind the product. Never put furniture, appliances, cables or utensils in it — those belong in "backdropDetail", one object at most.',
-        '- "backdropDetail" is the one object that says where this is. Leave it as "" when the place has nothing distinctive in it.',
-        "- Keep every English field under 25 words, concrete and photographic. No poetic language.",
-    ].join("\n");
-}
-
-/** 识别场景参考图。失败返回 null，界面降级为手动新建，不落半套场景。 */
-export async function analyzeScene(config: AiConfig, image: ReferenceImage, options?: EcomVisionOptions): Promise<EcomSceneDigest | null> {
-    const raw = await askVision(config, buildScenePrompt(), [image], options);
-    const parsed = parseJsonObject<Record<string, unknown>>(raw);
-    if (!parsed) return null;
-    const family = normalizeString(parsed.family)?.toLowerCase();
-    const digest: EcomSceneDigest = {
-        name: normalizeString(parsed.name),
-        note: normalizeString(parsed.note),
-        family: family && SCENE_FAMILY_IDS.includes(family) ? family : undefined,
-        surfaceMaterial: normalizeString(parsed.surfaceMaterial),
-        surfaceNoun: normalizeString(parsed.surfaceNoun),
-        surfaceNote: normalizeString(parsed.surfaceNote),
-        backdrop: normalizeString(parsed.backdrop),
-        backdropDetail: normalizeString(parsed.backdropDetail),
-        lightSource: normalizeString(parsed.lightSource),
-        depth: normalizeString(parsed.depth),
-        props: normalizeStringList(parsed.props, 3),
-        fitCategories: normalizeIdList<EcomCategoryId>(parsed.fitCategories, CATEGORY_IDS, 4),
-        avoid: normalizeStringList(parsed.avoid, 3),
-    };
-    // 既没有承托物也没有背景，等于没读出「这是哪」，宁可让用户重传
-    return digest.surfaceNoun || digest.backdrop ? digest : null;
 }

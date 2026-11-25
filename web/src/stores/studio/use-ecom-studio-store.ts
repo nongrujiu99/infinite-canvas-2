@@ -2,8 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { findEcomAngle, type EcomAngleId, type EcomCategoryId } from "@/constant/ecom/categories";
-import { ECOM_PLATFORM_DEFAULT, findEcomPlatform, type EcomPlatformId } from "@/constant/ecom/platforms";
-import { ECOM_SCENE_DEFAULT, type EcomSceneId } from "@/constant/ecom/scenes";
+import { ECOM_DEFAULT_STYLE_ID } from "@/constant/ecom/styles";
 import { boxFromScale } from "@/lib/ecom/framing";
 import { ECOM_EXTRA_PROMPT_MAX } from "@/lib/ecom/prompt-builder";
 import { localForageStorage } from "@/lib/localforage-storage";
@@ -57,19 +56,12 @@ type EcomStudioStore = {
     productColor?: string;
 
     /**
-     * 自建的「视觉配方」风格 id。
-     * 空表示走默认的「平台风格 × 场景」组合；有值表示用户明确挑了一套完整配方，
-     * 它会整体覆盖平台与场景两层（那套配方自带 scene / lighting / composition）。
+     * 视觉配方 id。
+     * 平台与场景移除后这是画面唯一的来源；空表示用默认配方，
+     * 实际取值由 useEcomStyle 解析，保证界面与提示词拿到的是同一份。
      */
     styleId?: string;
     paletteIndex: number;
-    /** 平台审美语言。决定光比、饱和、留白、修图程度与道具纪律。 */
-    platformId: EcomPlatformId;
-    /** 物理场景。决定产品被放在哪里、承托面是什么、光从哪来。 */
-    /** 内置场景 id 或自建场景 id（string）。 */
-    sceneId: string;
-    /** 属性联动：是否按识别到的材质/品类往场景里补道具。 */
-    linkScene: boolean;
 
     anglePolicy: EcomAnglePolicy;
     targetAngle?: EcomAngleId;
@@ -125,12 +117,8 @@ type EcomStudioStore = {
     /** 写入本地采样的主色；已有 analysis 时顺手补进去，保持单一数据源。 */
     setProductColor: (hex?: string) => void;
 
-    selectStyle: (id?: string) => void;
+    selectStyle: (id: string) => void;
     setPaletteIndex: (index: number) => void;
-    /** 选平台会退出自定义配方：两者是同一件事的两种表达，不能同时生效。 */
-    selectPlatform: (id: EcomPlatformId) => void;
-    selectScene: (id: string) => void;
-    setLinkScene: (value: boolean) => void;
     setAnglePolicy: (policy: EcomAnglePolicy) => void;
     setTargetAngle: (angle?: EcomAngleId) => void;
 
@@ -169,9 +157,7 @@ let hydrated = false;
 const PREFERENCE_DEFAULTS = {
     /** -1 表示按产品机身明暗自动挑反差最大的一套。 */
     paletteIndex: -1,
-    platformId: ECOM_PLATFORM_DEFAULT as EcomPlatformId,
-    sceneId: ECOM_SCENE_DEFAULT as EcomSceneId,
-    linkScene: true,
+    styleId: ECOM_DEFAULT_STYLE_ID,
     anglePolicy: "keep" as EcomAnglePolicy,
     ratio: "1:1",
     scale: "2k",
@@ -261,17 +247,6 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
 
             selectStyle: (id) => set({ styleId: id, paletteIndex: -1 }),
             setPaletteIndex: (index) => set({ paletteIndex: index }),
-            /*
-             * 换平台时把比例一并对齐：小红书的 3:4 和亚马逊的 1:1 是平台识别度的一部分，
-             * 留着上一个平台的比例会让新平台「像了但不像」。这是用户主动切换时才发生的动作，
-             * 不是加载时的静默改写，所以不算擅自改设置。
-             */
-            selectPlatform: (id) => {
-                const platform = findEcomPlatform(id);
-                set({ platformId: id, styleId: undefined, paletteIndex: -1, ratio: platform?.defaultRatio ?? get().ratio });
-            },
-            selectScene: (id) => set({ sceneId: id, styleId: undefined, paletteIndex: -1 }),
-            setLinkScene: (linkScene) => set({ linkScene }),
             setAnglePolicy: (policy) =>
                 set((state) => ({
                     anglePolicy: policy,
@@ -353,9 +328,6 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                     anglePolicy: get().anglePolicy,
                     styleId: get().styleId,
                     paletteIndex: get().paletteIndex,
-                    platformId: get().platformId,
-                    sceneId: get().sceneId,
-                    linkScene: get().linkScene,
                 }),
         }),
         {
@@ -378,9 +350,6 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             partialize: (state) => ({
                 styleId: state.styleId,
                 paletteIndex: state.paletteIndex,
-                platformId: state.platformId,
-                sceneId: state.sceneId,
-                linkScene: state.linkScene,
                 anglePolicy: state.anglePolicy,
                 ratio: state.ratio,
                 scale: state.scale,
@@ -399,14 +368,19 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                 void restoreResultUrls();
             },
             /*
-             * v2：主路径从「选一套风格配方」改成「平台 × 场景」。
-             * 老存档里的 styleId 会把用户永久留在旧路径上，看不到新组合，所以升级时清一次选择。
-             * 只清选中项，不动自建风格本体，也不动已生成的结果。
+             * v3：平台与场景整层移除，配置里不再有 platformId / sceneId / linkScene。
+             * 老存档必须把这三个字段删掉，否则界面已经不展示、磁盘里却还留着，
+             * 下次再有人读存档会以为「用户还选着某个平台」。顺带补一个默认配方：
+             * 旧存档在新版本里没有配方就出不了图。
+             * 只动这三项与 styleId，不动自建配方本体，也不动已生成的结果。
              */
-            version: 2,
+            version: 3,
             migrate: (persisted, version) => {
                 const state = (persisted ?? {}) as Record<string, unknown>;
-                if (version < 2) return { ...state, styleId: undefined } as typeof state;
+                if (version < 3) {
+                    const { platformId: _platformId, sceneId: _sceneId, linkScene: _linkScene, ...rest } = state;
+                    return { ...rest, styleId: (rest.styleId as string | undefined) || ECOM_DEFAULT_STYLE_ID } as typeof state;
+                }
                 return state;
             },
         },

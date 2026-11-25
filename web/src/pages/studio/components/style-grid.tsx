@@ -11,7 +11,6 @@ import { cn } from "@/lib/utils";
 import { useActiveEcomStyles } from "@/stores/studio/use-ecom-style-store";
 import { useEcomStudioStore } from "@/stores/studio/use-ecom-studio-store";
 import { CopyPromptButton } from "./copy-prompt-button";
-import { StyleThumb } from "./style-thumb";
 import { SectionManageButton, StudioSection } from "./section";
 
 /** 参考图能覆盖的字段，与 prompt 区块一一对应。 */
@@ -63,14 +62,13 @@ export function StyleGrid({ categoryId, coveredFields, onOpenManager }: { catego
             <p className="mb-1.5 text-xs leading-5 text-muted-foreground">{t("studio.style.customHint")}</p>
 
             {/*
-             * 配方是「看一眼就知道出图长什么样」的东西，所以给的是缩略图而不是色条。
-             * 两列卡片的密度：名字 4–5 个字，两列各 140px 左右放得下；再大的话
-             * 配方的视觉重量不该压过产品图与结果。
+             * 只留名字标签，不出缩略图：配方多到十几套时，一格格图把面板撑成一条长滚动，
+             * 而面板只有 254px 宽，缩略图里也看不清差别。名字 + 下方配色条已经够选，
+             * 想确认具体内容就点标题行的复制按钮看原文。
              */}
-            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-2">
+            <div className="flex flex-wrap gap-1.5">
                 {sorted.map((style) => {
                     const active = style.id === current?.id;
-                    const palette = style.palettes[paletteIndex] ?? style.palettes[0];
                     return (
                         <Tooltip key={style.id} title={style.tags.join(" · ")} mouseEnterDelay={0.4}>
                             <button
@@ -78,19 +76,14 @@ export function StyleGrid({ categoryId, coveredFields, onOpenManager }: { catego
                                 onClick={() => selectStyle(style.id)}
                                 aria-pressed={active}
                                 className={cn(
-                                    "group overflow-hidden rounded-lg border text-left transition",
-                                    active ? "border-primary ring-1 ring-primary/50" : "border-border hover:border-foreground/30",
+                                    "flex max-w-full items-center gap-1 rounded-lg border px-2 py-1 text-xs transition",
+                                    active
+                                        ? "border-primary bg-primary/10 font-medium text-primary"
+                                        : "border-border text-foreground/85 hover:border-foreground/30 hover:text-foreground",
                                 )}
                             >
-                                <span className="relative block aspect-[4/3] w-full overflow-hidden bg-muted">
-                                    {style.cover ? <img src={style.cover} alt="" className="size-full object-cover" loading="lazy" decoding="async" /> : <StyleThumb styleId={style.id} palette={palette} riser={showRiser && Boolean(style.riser)} />}
-                                    {active ? (
-                                        <span className="absolute right-1 top-1 grid size-4 place-items-center rounded-full bg-primary shadow-sm">
-                                            <Check className="size-2.5" strokeWidth={3} />
-                                        </span>
-                                    ) : null}
-                                </span>
-                                <span className={cn("block truncate px-1.5 py-1 text-xs", active ? "font-medium text-foreground" : "text-foreground/85 group-hover:text-foreground")}>{style.name}</span>
+                                {active ? <Check className="size-3 shrink-0" strokeWidth={3} /> : null}
+                                <span className="truncate">{style.name}</span>
                             </button>
                         </Tooltip>
                     );

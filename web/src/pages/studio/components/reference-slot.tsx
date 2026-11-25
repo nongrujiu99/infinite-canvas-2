@@ -142,7 +142,7 @@ export function ReferenceSlot({ config }: { config: AiConfig }) {
 
     return (
         <StudioSection
-            index="03"
+            index="04"
             title={t("studio.reference.title")}
             note={t("studio.reference.optional")}
             actions={

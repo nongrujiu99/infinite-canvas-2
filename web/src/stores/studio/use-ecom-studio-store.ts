@@ -100,8 +100,21 @@ type EcomStudioStore = {
     visionModel: string;
 
     results: StudioResult[];
+    /** 刷新后结果图地址是否已经尝试还原完毕。用来区分「还在还原」和「本地副本真的没了」。 */
+    resultsReady: boolean;
     generating: boolean;
+    /**
+     * 本次生成开始时的张数与比例快照。
+     * 生成中用户仍可能改这两个值，而请求早已按旧值发出；骨架卡必须跟着快照走，
+     * 否则「改张数 → 立刻多出几张骨架」会与正在跑的任务对不上。
+     */
+    pendingCount: number;
+    pendingRatio: string;
+    /** 这一批已经落库几张。骨架卡按它逐个让位，结果上限截断或中途删除都不会算错。 */
+    pendingDelivered: number;
     generateError?: string;
+    /** 非阻断性的结果提示（例如「4 张里有 1 张没出来」），下一次生成开始时清空。 */
+    generateNotice?: string;
     /** 上次成功出图实际命中的端点，用来告诉用户这个模型到底走的哪条通道。 */
     lastEndpoint?: string;
 
@@ -142,7 +155,10 @@ type EcomStudioStore = {
     removeResult: (id: string) => void;
     clearResults: () => void;
     setGenerating: (value: boolean) => void;
+    /** 这一批又落库了一张，骨架卡据此减一。 */
+    markDelivered: () => void;
     setGenerateError: (error?: string) => void;
+    setGenerateNotice: (notice?: string) => void;
     setLastEndpoint: (endpoint?: string) => void;
     reset: () => void;
 };
@@ -177,7 +193,11 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             categoryLocked: false,
             references: [],
             results: [],
+            resultsReady: false,
             generating: false,
+            pendingCount: 0,
+            pendingRatio: "",
+            pendingDelivered: 0,
             // 手写补充属于本次内容，不算偏好，故意不进 partialize：换产品/刷新后不会悄悄带上一段旧要求
             extraPrompt: "",
             ...PREFERENCE_DEFAULTS,
@@ -188,11 +208,12 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                     return {
                         productImage: image,
                         /*
-                         * 换图保留品类这类文字结论（用户可能已经手动锁过），但必须清掉主色：
-                         * 色号是唯一和这张图强绑定的字段，留着上一件的颜色会直接把新图锁错。
+                         * 换图后只剩品类还成立（用户可能手动选过），其余字段都是上一件产品的
+                         * 结构、材质、机位与主色——留着它们，在新识别返回前提示词会照着上一件写。
+                         * 所以这里只留品类，状态回到 idle，等新图的识别结果覆盖。
                          */
-                        analysis: image ? (state.analysis ? { ...state.analysis, mainColor: undefined } : undefined) : undefined,
-                        analysisStatus: image ? state.analysisStatus : "idle",
+                        analysis: image ? (state.analysis ? { category: state.analysis.category, subject: "" } : undefined) : undefined,
+                        analysisStatus: "idle",
                         analysisError: undefined,
                         categoryLocked: false,
                         // 采样色属于这张产品图，换图必须清掉，否则会拿上一件的色号锁新图
@@ -299,8 +320,16 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             // 只删记录不删图片：「存到我的素材」用的是同一个 storageKey，图片由 cleanupUnusedImages 统一回收
             removeResult: (id) => set((state) => ({ results: state.results.filter((item) => item.id !== id) })),
             clearResults: () => set({ results: [] }),
-            setGenerating: (value) => set({ generating: value }),
+            setGenerating: (value) =>
+                set((state) =>
+                    value
+                        ? // 开始生成时冻结这次的张数与比例，生成中改设置不会让骨架卡与实际请求错位
+                          { generating: true, pendingCount: state.count, pendingRatio: state.ratio, pendingDelivered: 0 }
+                        : { generating: false },
+                ),
+            markDelivered: () => set((state) => ({ pendingDelivered: state.pendingDelivered + 1 })),
             setGenerateError: (error) => set({ generateError: error }),
+            setGenerateNotice: (generateNotice) => set({ generateNotice }),
             setLastEndpoint: (lastEndpoint) => set({ lastEndpoint }),
 
             reset: () =>
@@ -314,7 +343,11 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                     references: [],
                     results: [],
                     generating: false,
+                    pendingCount: 0,
+                    pendingRatio: "",
+                    pendingDelivered: 0,
                     generateError: undefined,
+                    generateNotice: undefined,
                     targetAngle: undefined,
                     // 风格与截面偏好保留，换产品时不用重选
                     anglePolicy: get().anglePolicy,
@@ -383,14 +416,21 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
 /** 刷新后旧 blob URL 已失效，按 storageKey 从 IndexedDB 重新取一次。 */
 async function restoreResultUrls() {
     const current = useEcomStudioStore.getState().results;
-    if (!current.length) return;
+    if (!current.length) {
+        useEcomStudioStore.setState({ resultsReady: true });
+        return;
+    }
     const restored = await Promise.all(current.map(async (item) => (item.storageKey ? { ...item, dataUrl: await resolveImageUrl(item.storageKey, item.dataUrl) } : item)));
-    useEcomStudioStore.setState({ results: restored });
+    useEcomStudioStore.setState({ results: restored, resultsReady: true });
 }
-/** 已完成的拆解结果，按上传顺序参与字段合并。 */
+/** 已完成的拆解结果，按上传顺序参与字段合并。页面需要按引用做 memo 时直接用这个纯函数。 */
+export function digestsOf(references: StudioReference[]) {
+    return references.filter((item) => item.status === "done" && item.digest).map((item) => item.digest!);
+}
+
 export function useStudioDigests() {
     const references = useEcomStudioStore((state) => state.references);
-    return references.filter((item) => item.status === "done" && item.digest).map((item) => item.digest!);
+    return digestsOf(references);
 }
 
 /** 参考图给出的机位（构图版式模式），用于自动切换角。 */

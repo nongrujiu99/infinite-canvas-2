@@ -5,7 +5,7 @@ import i18n from "@/i18n";
 import { imageToDataUrl } from "@/services/image-storage";
 import { buildApiUrl, resolveModelRequestConfig, withLocalProxy, type AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
-import { requestEdit, requestGeneration } from "./image";
+import { runImageRequest, requestEdit, requestGeneration } from "./image";
 
 /**
  * 中转站的「兼容端点」是按模型声明的，不是按接口类型统一开放的：
@@ -25,7 +25,19 @@ export type EcomImageEndpoint = "edits" | "generations" | "chat" | "gemini";
 
 export type EcomImageOutput = { id: string; dataUrl: string };
 
-export type EcomImageResponse = { images: EcomImageOutput[]; endpoint: EcomImageEndpoint };
+export type EcomImageResponse = {
+    images: EcomImageOutput[];
+    endpoint: EcomImageEndpoint;
+    /** 本次计划张数里没能出图的张数；大于 0 表示只出到了部分结果。 */
+    failed: number;
+    /** 用户在出图途中主动停止。 */
+    canceled: boolean;
+};
+
+/** 每张成功就回调一次，上层据此逐张落库，不必等整批结束。 */
+type EcomImageSink = (image: EcomImageOutput) => Promise<void> | void;
+
+type EndpointResult = { images: EcomImageOutput[]; failed: number; canceled: boolean };
 
 export const ECOM_ENDPOINT_LABEL: Record<EcomImageEndpoint, string> = {
     edits: "/images/edits",
@@ -270,10 +282,14 @@ async function requestChatOnce(config: AiConfig, prompt: string, references: Ref
     const dataUrls = (await Promise.all(references.map((image) => imageToDataUrl(image)))).filter(Boolean) as string[];
     const content: Record<string, unknown>[] = [{ type: "text", text: prompt }];
     for (const url of dataUrls) content.push({ type: "image_url", image_url: { url } });
-    const response = await axios.post(
-        buildApiUrl(config.baseUrl, "/chat/completions"),
-        { model: config.model, messages: [{ role: "user", content }], stream: false },
-        { headers: authHeaders(config, "application/json"), timeout: IMAGE_TIMEOUT_MS, signal },
+    const response = await runImageRequest(
+        config,
+        () => axios.post(
+            buildApiUrl(config.baseUrl, "/chat/completions"),
+            { model: config.model, messages: [{ role: "user", content }], stream: false },
+            { headers: authHeaders(config, "application/json"), timeout: IMAGE_TIMEOUT_MS, signal },
+        ),
+        signal,
     );
     return parseChatImages(response.data, config.baseUrl);
 }
@@ -316,32 +332,111 @@ async function requestGeminiOnce(config: AiConfig, prompt: string, references: R
         if (match) parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
         else if (dataUrl) parts.push({ fileData: { fileUri: dataUrl } });
     }
-    const response = await axios.post(
-        geminiGenerateUrl(config),
-        { contents: [{ role: "user", parts }], generationConfig: { responseModalities: ["TEXT", "IMAGE"] } },
-        { headers: { ...authHeaders(config, "application/json"), "x-goog-api-key": config.apiKey }, timeout: IMAGE_TIMEOUT_MS, signal },
+    const response = await runImageRequest(
+        config,
+        () => axios.post(
+            geminiGenerateUrl(config),
+            { contents: [{ role: "user", parts }], generationConfig: { responseModalities: ["TEXT", "IMAGE"] } },
+            { headers: { ...authHeaders(config, "application/json"), "x-goog-api-key": config.apiKey }, timeout: IMAGE_TIMEOUT_MS, signal },
+        ),
+        signal,
     );
     return parseGeminiImages(response.data, config.baseUrl);
 }
 
-async function requestPerCount(config: AiConfig, prompt: string, references: ReferenceImage[], signal: AbortSignal | undefined, once: (config: AiConfig, prompt: string, references: ReferenceImage[], signal?: AbortSignal) => Promise<EcomImageOutput[]>) {
-    const count = Math.max(1, Math.min(4, Math.floor(Math.abs(Number(config.count)) || 1)));
-    const batches = await Promise.all(Array.from({ length: count }, () => once(config, prompt, references, signal)));
-    return batches.flat();
+/** 本次请求实际会要几张：与 store 的上限一致，避免批量端点按更大的数去要。 */
+function plannedCount(config: AiConfig) {
+    return Math.max(1, Math.min(4, Math.floor(Math.abs(Number(config.count)) || 1)));
 }
 
-async function runEndpoint(endpoint: EcomImageEndpoint, config: AiConfig, prompt: string, references: ReferenceImage[], signal?: AbortSignal) {
-    if (endpoint === "edits") return requestEdit(config, prompt, references, { signal });
-    if (endpoint === "generations") return requestGeneration(config, prompt, { signal, references });
-    if (endpoint === "chat") return requestPerCount(config, prompt, references, signal, requestChatOnce);
-    return requestPerCount(config, prompt, references, signal, requestGeminiOnce);
+async function requestPerCount(
+    config: AiConfig,
+    prompt: string,
+    references: ReferenceImage[],
+    signal: AbortSignal | undefined,
+    once: (config: AiConfig, prompt: string, references: ReferenceImage[], signal?: AbortSignal) => Promise<EcomImageOutput[]>,
+    onImage?: EcomImageSink,
+): Promise<EndpointResult> {
+    const count = plannedCount(config);
+    // 逐张生成：Gemini 3.6+ 不接受同一渠道同时存在多个 model run，并发会整批返回
+    // "pending with a model run is not supported"。底层 runImageRequest 已按渠道串行
+    // 并保证间隔（与对话 / 生图工作台共用同一套机制），这里只负责顺序与容错。
+    // 容错对齐主路径：部分失败不丢已拿到的图，只有一张都没出来才把首个错误抛出，
+    // 交给上层按端点不兼容规则决定是否轮换。
+    const images: EcomImageOutput[] = [];
+    let failed = 0;
+    let canceled = false;
+    let firstError: unknown;
+    for (let index = 0; index < count; index += 1) {
+        if (signal?.aborted) {
+            canceled = true;
+            break;
+        }
+        try {
+            const batch = await once(config, prompt, references, signal);
+            for (const image of batch) {
+                images.push(image);
+                // 回填失败（本地落库出错）不该被当成「这张图没出来」再去重生成一次
+                try {
+                    await onImage?.(image);
+                } catch {
+                    // 交给上层的结果区兜底，这里只保证出图流程不被中断
+                }
+            }
+        } catch (error) {
+            // 用户按了停止：保留已经拿到的图，不再把整批判为失败
+            if (signal?.aborted) {
+                canceled = true;
+                break;
+            }
+            failed += 1;
+            firstError ??= error;
+        }
+    }
+    if (images.length) return { images, failed, canceled };
+    throw firstError ?? new Error(i18n.t("studio.generate.emptyResult"));
+}
+
+async function runEndpoint(
+    endpoint: EcomImageEndpoint,
+    config: AiConfig,
+    prompt: string,
+    references: ReferenceImage[],
+    signal?: AbortSignal,
+    onImage?: EcomImageSink,
+): Promise<EndpointResult> {
+    // 批量端点（edits / generations）一次要 N 张，拿回几张就是几张：少的那部分算失败，
+    // 上层据此提示「只出了一部分」，不再静默当成全部成功。
+    if (endpoint === "edits" || endpoint === "generations") {
+        const images =
+            endpoint === "edits"
+                ? await requestEdit(config, prompt, references, { signal })
+                : await requestGeneration(config, prompt, { signal, references });
+        for (const image of images) {
+            try {
+                await onImage?.(image);
+            } catch {
+                // 落库失败不影响已出的图，见 requestPerCount 的同一段说明
+            }
+        }
+        return { images, failed: Math.max(0, plannedCount(config) - images.length), canceled: false };
+    }
+    return requestPerCount(config, prompt, references, signal, endpoint === "chat" ? requestChatOnce : requestGeminiOnce, onImage);
 }
 
 /**
  * 按模型实际声明的端点出图。端点不兼容时自动换下一个候选；
  * 其它错误（鉴权、额度、参数）立即抛出，不做无意义的端点轮换。
+ *
+ * `onImage` 每出一张就回调一次：串行多张时上层不必等整批结束才落库，
+ * 用户能看到逐张出现、中途停止也不会丢掉已经出的图。
  */
-export async function requestEcomImage(config: AiConfig, prompt: string, references: ReferenceImage[], options?: { signal?: AbortSignal }): Promise<EcomImageResponse> {
+export async function requestEcomImage(
+    config: AiConfig,
+    prompt: string,
+    references: ReferenceImage[],
+    options?: { signal?: AbortSignal; onImage?: EcomImageSink },
+): Promise<EcomImageResponse> {
     const model = config.model || config.imageModel;
     const requestConfig = resolveModelRequestConfig(config, model);
     const candidates = candidateEndpoints(requestConfig, model, references.length > 0);
@@ -349,13 +444,13 @@ export async function requestEcomImage(config: AiConfig, prompt: string, referen
 
     for (const endpoint of candidates) {
         try {
-            const images = await runEndpoint(endpoint, requestConfig, prompt, references, options?.signal);
-            if (!images.length) {
+            const result = await runEndpoint(endpoint, requestConfig, prompt, references, options?.signal, options?.onImage);
+            if (!result.images.length) {
                 failures.push(`${ECOM_ENDPOINT_LABEL[endpoint]}: ${i18n.t("studio.generate.emptyResult")}`);
                 continue;
             }
             rememberEndpoint(requestConfig, model, endpoint);
-            return { images, endpoint };
+            return { ...result, endpoint };
         } catch (error) {
             if (options?.signal?.aborted) throw error;
             const normalized = toReadableError(error);

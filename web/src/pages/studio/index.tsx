@@ -14,9 +14,9 @@ import { useEcomLook } from "@/lib/ecom/use-look";
 import { adaptMediaSizeToModel, imageSizePresets, parsePixelSize } from "@/lib/media-size";
 import { cn } from "@/lib/utils";
 import { digestAngleOf } from "@/services/api/ecom";
-import { ECOM_ENDPOINT_LABEL, requestEcomImage } from "@/services/api/ecom-image";
+import { ECOM_ENDPOINT_LABEL, requestEcomImage, type EcomImageOutput } from "@/services/api/ecom-image";
 import { uploadImage } from "@/services/image-storage";
-import { useEcomStudioStore } from "@/stores/studio/use-ecom-studio-store";
+import { digestsOf, useEcomStudioStore } from "@/stores/studio/use-ecom-studio-store";
 import { isModelChannelConfigured, modelOptionName, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
 import { ExtraPromptField } from "./components/extra-prompt-field";
@@ -58,11 +58,13 @@ export default function EcomStudioPage() {
     const setTargetAngle = useEcomStudioStore((state) => state.setTargetAngle);
     const setModel = useEcomStudioStore((state) => state.setModel);
     const addResults = useEcomStudioStore((state) => state.addResults);
+    const markDelivered = useEcomStudioStore((state) => state.markDelivered);
     const setGenerating = useEcomStudioStore((state) => state.setGenerating);
     const setGenerateError = useEcomStudioStore((state) => state.setGenerateError);
+    const setGenerateNotice = useEcomStudioStore((state) => state.setGenerateNotice);
     const setLastEndpoint = useEcomStudioStore((state) => state.setLastEndpoint);
 
-    const digests = useMemo(() => references.filter((item) => item.status === "done" && item.digest).map((item) => item.digest!), [references]);
+    const digests = useMemo(() => digestsOf(references), [references]);
     /*
      * 两层合成：平台决定审美语言，场景决定地点，属性联动决定场景里还有什么。
      * 用户显式挑了一套自定义配方时，它整体覆盖前两者——这是有意为之，
@@ -114,6 +116,7 @@ export default function EcomStudioPage() {
         abortRef.current = controller;
         setGenerating(true);
         setGenerateError(undefined);
+        setGenerateNotice(undefined);
         try {
             /*
              * 构图动过就先把产品按框合成进成片画布，再照这张图生成。
@@ -151,14 +154,14 @@ export default function EcomStudioPage() {
             const referenceImages: ReferenceImage[] = withReferenceImage ? references.filter((item) => item.status === "done").map((item) => item.image) : [];
             const submit: ReferenceImage[] = [composed ? { ...productImage, dataUrl: composed.dataUrl } : productImage, ...referenceImages];
 
-            // 中转站按模型声明兼容端点，这里按模型自动挑能用的那条，不假设一定是 images/edits
-            const { images, endpoint } = await requestEcomImage(buildRequestConfig(), prompt, submit, { signal: controller.signal });
-            setLastEndpoint(ECOM_ENDPOINT_LABEL[endpoint]);
-            if (!images.length) throw new Error(t("studio.generate.emptyResult"));
-            const stamped = await Promise.all(
-                images.map(async (image) => {
-                    const uploaded = await uploadImage(image.dataUrl);
-                    return {
+            /*
+             * 每出一张就落库，而不是等整批结束：
+             * 串行多张（Gemini 等）时用户能逐张看到结果，中途按停止也不会把已经出的图一起丢掉。
+             */
+            const stamp = async (image: EcomImageOutput) => {
+                const uploaded = await uploadImage(image.dataUrl);
+                addResults([
+                    {
                         id: nanoid(),
                         dataUrl: uploaded.url,
                         storageKey: uploaded.storageKey,
@@ -175,10 +178,19 @@ export default function EcomStudioPage() {
                         // 快照带上这句手写内容：事后看 prompt 时能分清哪段是自己写的
                         extraPrompt: normalizeExtraPrompt(extraPrompt) || undefined,
                         createdAt: new Date().toISOString(),
-                    };
-                }),
-            );
-            addResults(stamped);
+                    },
+                ]);
+                // 骨架卡跟着减一：逐张出图时这才是「第几张已经好了」的真实进度
+                markDelivered();
+            };
+
+            // 中转站按模型声明兼容端点，这里按模型自动挑能用的那条，不假设一定是 images/edits
+            const { images, endpoint, failed, canceled } = await requestEcomImage(buildRequestConfig(), prompt, submit, { signal: controller.signal, onImage: stamp });
+            setLastEndpoint(ECOM_ENDPOINT_LABEL[endpoint]);
+            if (!images.length) throw new Error(t("studio.generate.emptyResult"));
+            // 要了 N 张只出了 M 张：结果照常保留，但要明确告诉用户少的是哪几张
+            if (failed > 0) setGenerateNotice(t("studio.generate.partial", { count: failed }));
+            if (canceled) message.info(t("studio.generate.canceledKept", { count: images.length }));
         } catch (error) {
             const aborted = controller.signal.aborted;
             const text = aborted ? t("studio.generate.canceled") : error instanceof Error ? error.message : t("studio.generate.failed");
@@ -195,8 +207,8 @@ export default function EcomStudioPage() {
         anglePolicy,
         buildRequestConfig,
         channelReady,
-        count,
         digests,
+        markDelivered,
         message,
         paletteIndex,
         productImage,
@@ -204,6 +216,7 @@ export default function EcomStudioPage() {
         references,
         scale,
         setGenerateError,
+        setGenerateNotice,
         setGenerating,
         setLastEndpoint,
         showRiser,

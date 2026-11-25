@@ -1423,6 +1423,7 @@ export default {
             detailLight: "光线",
             detailComposition: "构图",
             detailKeywords: "风格关键词",
+            manageScenesHint: "管理场景：内置可改、也能自己加",
         },
         style: {
             title: "场景风格",
@@ -1441,6 +1442,7 @@ export default {
             extraCollapse: "收起",
             extraCollapsedHint: "加道具、桌面材质、氛围",
             extraProductEditHint: "这句更像在改产品本体。补充描述只作用于场景道具，产品颜色、logo 与外形仍以产品图为准。",
+            manageHint: "管理视觉配方：内置可改、也能自己加",
         },
         reference: {
             title: "参考图",
@@ -1537,6 +1539,8 @@ export default {
             endpointMismatch: "模型 {{model}} 在当前渠道没有可用的图像端点，已依次尝试：{{endpoints}}。请到模型广场核对该模型声明的接口类型，或换一个支持图像生成/编辑的模型。",
             supplyPriceHint: "这是中转站按令牌的价差范围拦下的供应，跟提示词和风格无关：换一条更便宜的分辨率（如 1K）或换模型都能绕开，根治要在令牌管理里放宽价差或指定其它供应。",
             supplyPriceHintWithRef: "带参考图时会先走 /images/edits，同一个模型在编辑端点常落在另一条供应上，所以容易撞这条限制。可以先移除参考图再生成一次：能出图就说明是编辑端点的供应价差，存下来的风格照样可用。",
+            partial: "这次有 {{count}} 张没能生成，其余结果已保留，可以直接再生成一次补齐。",
+            canceledKept: "已停止，已经生成的 {{count}} 张已保留",
         },
         result: {
             empty: "还没有生成结果",
@@ -1556,6 +1560,11 @@ export default {
             download: "下载",
             remove: "删除",
             promptTitle: "本次使用的提示词",
+            imageMissing: "图片已失效，请重新生成",
+            removeConfirm: "删除这张图？",
+            removeConfirmHint: "只删除这条记录，图片的本地副本随后会被回收，无法恢复。",
+            clearConfirm: "清空全部生成结果？",
+            clearConfirmHint: "{{count}} 张结果都会被删除，图片的本地副本随后会被回收，无法恢复。",
         },
     },
     locale: {

@@ -1,5 +1,5 @@
 import { App, Button, Image, Modal, Tooltip } from "antd";
-import { BookmarkPlus, Braces, Download, FolderPlus, Images, Maximize2, Sparkles, Trash2 } from "lucide-react";
+import { BookmarkPlus, Braces, Download, FolderPlus, ImageOff, Images, Maximize2, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -154,13 +154,55 @@ function PendingCard({ ratio, aspect, index }: { ratio: string; aspect: number; 
     );
 }
 
+/**
+ * 结果图本体。
+ *
+ * 持久化时 dataUrl 被清空、刷新后由 storageKey 异步还原，所以首帧拿到的可能是空地址；
+ * 少数情况下本地副本已经丢了，地址永远还原不出来。两种状态都要有自己的样子，
+ * 否则用户看到的是破图图标或一整片 alt 文字。
+ */
+function ResultImage({ item, dimmed, ready }: { item: StudioResult; dimmed: boolean; ready: boolean }) {
+    const { t } = useTranslation();
+    const [failed, setFailed] = useState(false);
+
+    // 地址被还原后重新给一次机会，不要把上一轮的失败状态带下来
+    useEffect(() => setFailed(false), [item.dataUrl]);
+
+    // 还原还没跑完：先给一块安静的空位，不谎称「加载中」也不谎称「已失效」
+    if (!item.dataUrl && !ready) return <div className="size-full animate-pulse bg-muted/60" />;
+
+    if (!item.dataUrl || failed) {
+        return (
+            <div className="flex size-full flex-col items-center justify-center gap-1.5 bg-muted/50 px-2 text-center">
+                <ImageOff className="size-4 text-muted-foreground/50" strokeWidth={1.5} />
+                <span className="text-xs text-muted-foreground/80">{t("studio.result.imageMissing")}</span>
+            </div>
+        );
+    }
+
+    return (
+        <Image
+            src={item.dataUrl}
+            alt={item.styleName}
+            className="size-full object-cover"
+            style={{ width: "100%", height: "100%", ...(dimmed ? { opacity: 0.5 } : null) }}
+            preview={{ cover: <Maximize2 className="size-4" /> }}
+            onError={() => setFailed(true)}
+        />
+    );
+}
+
 export function ResultGrid() {
     const { t } = useTranslation();
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const results = useEcomStudioStore((state) => state.results);
+    const resultsReady = useEcomStudioStore((state) => state.resultsReady);
     const generating = useEcomStudioStore((state) => state.generating);
-    const count = useEcomStudioStore((state) => state.count);
-    const ratio = useEcomStudioStore((state) => state.ratio);
+    // 骨架卡只认生成开始时的快照：生成中改张数 / 比例不该影响正在跑的这批
+    const pendingCount = useEcomStudioStore((state) => state.pendingCount);
+    const pendingRatio = useEcomStudioStore((state) => state.pendingRatio);
+    const pendingDelivered = useEcomStudioStore((state) => state.pendingDelivered);
+    const generateNotice = useEcomStudioStore((state) => state.generateNotice);
     const clearResults = useEcomStudioStore((state) => state.clearResults);
     const removeResult = useEcomStudioStore((state) => state.removeResult);
     const addAsset = useAssetStore((state) => state.addAsset);
@@ -204,6 +246,32 @@ export function ResultGrid() {
     };
 
     /*
+     * 删除只删记录，图片由回收器统一清理 —— 点错就真的找不回来，
+     * 所以和提示词库、素材库一样先确认一次。
+     */
+    const confirmRemove = (item: StudioResult) => {
+        modal.confirm({
+            title: t("studio.result.removeConfirm"),
+            content: t("studio.result.removeConfirmHint"),
+            okText: t("studio.result.remove"),
+            okButtonProps: { danger: true },
+            cancelText: t("common.cancel"),
+            onOk: () => removeResult(item.id),
+        });
+    };
+
+    const confirmClear = () => {
+        modal.confirm({
+            title: t("studio.result.clearConfirm"),
+            content: t("studio.result.clearConfirmHint", { count: results.length }),
+            okText: t("studio.result.clear"),
+            okButtonProps: { danger: true },
+            cancelText: t("common.cancel"),
+            onOk: clearResults,
+        });
+    };
+
+    /*
      * 存模板时封面直接复用这张结果的 storageKey，不另存一份：
      * 结果图本身就是那次出图的成品，studio 里也不会有人覆写这把 key（不像画布节点
      * 会被编辑、放大覆盖）。回收器把提示词库的 coverStorageKey 算作在用，删结果也不会丢图。
@@ -223,17 +291,30 @@ export function ResultGrid() {
         message.success(t("studio.result.savedToPrompt"));
     };
 
-    // 一次请求出 count 张，所以生成中就摆 count 个位，而不是只放一个打转的圈
-    const pending = generating ? count : 0;
-    const pendingAspect = aspectOfRatio(ratio);
+    /*
+     * 一次请求出 count 张，所以生成中摆 count 个位。
+     * 每回填一张就让出一个骨架位：骨架数与结果数同步变化，才是「逐张出图」的进度，
+     * 而不是一直摆着 N 个空位到最后一次性消失。
+     */
+    const pending = generating ? Math.max(0, pendingCount - pendingDelivered) : 0;
+    const pendingAspect = aspectOfRatio(pendingRatio || "1:1");
 
     const buckets = useMemo(() => {
+        /*
+         * 顺序是「这一批已经出的图 → 还没出的骨架 → 更早的结果」。
+         * 新图落在最左上、骨架紧跟在它后面，出图时是原地替换而不是整面墙重排；
+         * 更早的结果排在后面，骨架不会被几十张旧图挤到看不见的底部。
+         * addResults 是前插，所以本批前 pendingDelivered 条就是这一批的图。
+         */
+        const fresh = results.slice(0, pendingDelivered).map((item) => ({ key: item.id, kind: "result" as const, item, aspect: aspectOf(item) }));
+        const older = results.slice(pendingDelivered).map((item) => ({ key: item.id, kind: "result" as const, item, aspect: aspectOf(item) }));
         const cells = [
+            ...fresh,
             ...Array.from({ length: pending }, (_, index) => ({ key: `pending-${index}`, kind: "pending" as const, index, aspect: pendingAspect })),
-            ...results.map((item) => ({ key: item.id, kind: "result" as const, item, aspect: aspectOf(item) })),
+            ...older,
         ];
         return distribute(cells, columnCount);
-    }, [columnCount, pending, pendingAspect, results]);
+    }, [columnCount, pending, pendingAspect, pendingDelivered, results]);
 
     if (!results.length && !pending) {
         return (
@@ -258,18 +339,21 @@ export function ResultGrid() {
                             {t("studio.result.working")}
                         </span>
                         <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                            {t("studio.result.workingMeta", { count, seconds: elapsed })}
+                            {t("studio.result.workingMeta", { count: pendingCount, seconds: elapsed })}
                         </span>
                     </>
                 ) : (
                     <>
                         <span className="text-xs tabular-nums text-muted-foreground">{t("studio.result.count", { count: results.length })}</span>
-                        <Button size="small" type="text" className="!h-6 !px-1.5 text-xs" onClick={clearResults}>
+                        <Button size="small" type="text" className="!h-6 !px-1.5 text-xs" onClick={confirmClear}>
                             {t("studio.result.clear")}
                         </Button>
                     </>
                 )}
             </div>
+
+            {/* 少出了几张：结果照常保留，但要让用户知道这批不是完整的 */}
+            {!generating && generateNotice ? <p className="px-0.5 text-xs leading-5 text-amber-700 dark:text-amber-400">{generateNotice}</p> : null}
 
             {/* 宽高比各自为政，列高参差——所以分列而不是排成网格，短图下面不留白条 */}
             <div ref={gridRef} className="flex items-start gap-2">
@@ -277,7 +361,7 @@ export function ResultGrid() {
                     <div key={columnIndex} className="flex min-w-0 flex-1 flex-col gap-2">
                         {column.map((cell) =>
                             cell.kind === "pending" ? (
-                                <PendingCard key={cell.key} ratio={ratio} aspect={cell.aspect} index={cell.index} />
+                                <PendingCard key={cell.key} ratio={pendingRatio} aspect={cell.aspect} index={cell.index} />
                             ) : (
                                 <figure
                                     key={cell.key}
@@ -289,13 +373,7 @@ export function ResultGrid() {
                                 >
                                     {/* 容器按真实比例撑开，图就不必裁；antd 的根节点也要给足 100%，否则只靠 img 撑不满 */}
                                     <div className="relative bg-muted" style={{ aspectRatio: cell.aspect }}>
-                                        <Image
-                                            src={cell.item.dataUrl}
-                                            alt={cell.item.styleName}
-                                            className="size-full object-cover"
-                                            style={{ width: "100%", height: "100%", ...(generating ? { opacity: 0.5 } : null) }}
-                                            preview={{ cover: <Maximize2 className="size-4" /> }}
-                                        />
+                                        <ResultImage item={cell.item} dimmed={generating} ready={resultsReady} />
                                         {/* 操作只在实际用到时出现，静止状态只留图，图墙才干净 */}
                                         <div className="absolute inset-x-0 bottom-0 flex justify-end gap-0.5 p-1 opacity-100 transition md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
                                             <Tooltip title={t("studio.result.viewPrompt")}>
@@ -319,7 +397,7 @@ export function ResultGrid() {
                                                 </button>
                                             </Tooltip>
                                             <Tooltip title={t("studio.result.remove")}>
-                                                <button type="button" aria-label={t("studio.result.remove")} className={cn(ACTION, "hover:text-destructive")} onClick={() => removeResult(cell.item.id)}>
+                                                <button type="button" aria-label={t("studio.result.remove")} className={cn(ACTION, "hover:text-destructive")} onClick={() => confirmRemove(cell.item)}>
                                                     <Trash2 className="size-3.5" />
                                                 </button>
                                             </Tooltip>

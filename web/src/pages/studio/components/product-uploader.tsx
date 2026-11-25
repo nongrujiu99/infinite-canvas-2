@@ -20,7 +20,11 @@ export function ProductUploader({ config }: { config: AiConfig }) {
     const { t } = useTranslation();
     const { message } = App.useApp();
     const inputRef = useRef<HTMLInputElement>(null);
-    const analyzingRef = useRef(false);
+    /**
+     * 识别请求的序号。换图时旧请求可能还在路上，它的结果属于上一件产品，
+     * 回来时必须丢掉，否则会把上一件的材质、机位写进新图。
+     */
+    const analysisSeq = useRef(0);
     const [uploading, setUploading] = useState(false);
     const [dragging, setDragging] = useState(false);
 
@@ -41,11 +45,12 @@ export function ProductUploader({ config }: { config: AiConfig }) {
 
     const runAnalysis = useCallback(
         async (image: NonNullable<typeof productImage>) => {
-            if (analyzingRef.current) return;
-            analyzingRef.current = true;
+            const seq = (analysisSeq.current += 1);
             setAnalysisStatus("analyzing");
             try {
                 const result = await analyzeProduct(visionConfig, image);
+                // 期间换了图：这份结果属于上一件产品，不能写进当前分析
+                if (seq !== analysisSeq.current) return;
                 if (!result) {
                     setAnalysisStatus("failed", t("studio.analysis.parseFailed"));
                     return;
@@ -55,9 +60,8 @@ export function ProductUploader({ config }: { config: AiConfig }) {
                 const previous = useEcomStudioStore.getState().analysis;
                 setAnalysis(locked && previous ? { ...result, category: previous.category, subject: previous.subject || result.subject } : result);
             } catch (error) {
+                if (seq !== analysisSeq.current) return;
                 setAnalysisStatus("failed", error instanceof Error ? error.message : t("studio.analysis.failed"));
-            } finally {
-                analyzingRef.current = false;
             }
         },
         [setAnalysis, setAnalysisStatus, t, visionConfig],
@@ -80,7 +84,8 @@ export function ProductUploader({ config }: { config: AiConfig }) {
                  * 里唯一可量化的锚点。纯像素统计只要几十毫秒，等它比赌模型更划算。
                  */
                 const sampled = await sampleMainColor(image.dataUrl);
-                if (sampled) setProductColor(sampled);
+                // 采样期间可能已经换了图：这一份色号属于上一张，不能写进当前产品
+                if (sampled && useEcomStudioStore.getState().productImage?.id === image.id) setProductColor(sampled);
                 void runAnalysis(image);
             } catch (error) {
                 message.error(error instanceof Error ? error.message : t("studio.product.uploadFailed"));

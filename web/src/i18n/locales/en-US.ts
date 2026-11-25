@@ -1440,6 +1440,7 @@ export default {
             detailLight: "Lighting",
             detailComposition: "Composition",
             detailKeywords: "Style keywords",
+            manageScenesHint: "Manage scenes: built-ins can be edited, and you can add your own",
         },
         style: {
             title: "Scene style",
@@ -1458,6 +1459,7 @@ export default {
             extraCollapse: "Collapse",
             extraCollapsedHint: "props, surface, atmosphere",
             extraProductEditHint: "This reads like a change to the product itself. Extra notes only affect scene props — the product's colour, logo and shape still follow the product photo.",
+            manageHint: "Manage recipes: built-ins can be edited, and you can add your own",
         },
         reference: {
             title: "Reference",
@@ -1556,6 +1558,8 @@ export default {
                 "The relay rejected this supply because it exceeds your token's price range. This is unrelated to the prompt or the style: a lower resolution (e.g. 1K) or another model usually gets through, and the real fix is widening the price range or picking another supply in token management.",
             supplyPriceHintWithRef:
                 "With reference images we try /images/edits first, and the same model often maps to a different (pricier) supply on that endpoint. Remove the reference images and generate once: if it works, the edit endpoint's supply price is the limit, and the style you saved still works fine.",
+            partial: "{{count}} image(s) could not be generated this time. The rest are kept — just generate again to fill the gap.",
+            canceledKept: "Stopped — the {{count}} image(s) already generated are kept",
         },
         result: {
             empty: "No results yet",
@@ -1575,6 +1579,11 @@ export default {
             download: "Download",
             remove: "Delete",
             promptTitle: "Prompt used for this run",
+            imageMissing: "This image is no longer available — generate again",
+            removeConfirm: "Delete this image?",
+            removeConfirmHint: "This removes the record only; the local copy is reclaimed afterwards and cannot be restored.",
+            clearConfirm: "Clear all results?",
+            clearConfirmHint: "All {{count}} results will be removed; the local copies are reclaimed afterwards and cannot be restored.",
         },
     },
     locale: {

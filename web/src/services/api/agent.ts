@@ -336,25 +336,25 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
                 ...(call.thoughtSignature ? { thoughtSignature: call.thoughtSignature } : {}),
             })),
         });
-        // 同一步里的多个工具调用并发执行：模型常把「三个场景各来一张」拆成三次调用，
-        // 串行跑就是 3 倍等待（每次 1~2 分钟），并发才配得上「一次做完」的预期。
+        // 同一步里的多个工具调用改为串行：Gemini 3.6+ 渠道不接受并发的 model run
+        // （并发会报 pending with a model run is not supported 并整批失败），逐个执行更稳。
         // 结果仍按原顺序回填，functionResponse 与 functionCall 一一对应。
-        const executions = await Promise.all(
-            result.toolCalls.map(async (call) => {
-                const rawName = call.function.name;
-                const name = normalizeToolName(rawName);
-                let args: Record<string, unknown> = {};
-                try {
-                    args = JSON.parse(call.function.arguments || "{}");
-                } catch {
-                    args = {};
-                }
-                options.onLog?.({ id: nanoid(), kind: "tool", text: name, at: new Date().toISOString() });
-                if (name !== "generate_image" && name !== "edit_image") {
-                    return { call, response: unknownToolMessage(rawName || name) };
-                }
+        const executions: Array<{ call: (typeof result.toolCalls)[number]; response: string }> = [];
+        for (const call of result.toolCalls) {
+            const rawName = call.function.name;
+            const name = normalizeToolName(rawName);
+            let args: Record<string, unknown> = {};
+            try {
+                args = JSON.parse(call.function.arguments || "{}");
+            } catch {
+                args = {};
+            }
+            options.onLog?.({ id: nanoid(), kind: "tool", text: name, at: new Date().toISOString() });
+            let response: string;
+            if (name !== "generate_image" && name !== "edit_image") {
+                response = unknownToolMessage(rawName || name);
+            } else {
                 options.onToolStart?.(name as AgentToolName);
-                let response: string;
                 try {
                     response = name === "generate_image"
                         ? await runGenerateImage(options.config, args, options.references, images, options.conversationId, options.signal)
@@ -366,10 +366,10 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
                     lastToolError = error;
                     response = toolFailureMessage(name as AgentToolName, error instanceof Error ? error.message : String(error), args);
                 }
-                options.onLog?.({ id: nanoid(), kind: "tool-done", text: response, at: new Date().toISOString() });
-                return { call, response };
-            }),
-        );
+            }
+            options.onLog?.({ id: nanoid(), kind: "tool-done", text: response, at: new Date().toISOString() });
+            executions.push({ call, response });
+        }
         for (const item of executions) messages.push(toolResultMessage(item.call.id, item.response));
 
         // 本轮已走到最后一步且模型仍可能继续调用工具 → 标记截断

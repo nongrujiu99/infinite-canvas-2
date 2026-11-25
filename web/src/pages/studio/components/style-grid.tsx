@@ -48,7 +48,7 @@ export function StyleGrid({ categoryId, coveredFields, onOpenManager }: { catego
 
     return (
         <StudioSection
-            index="05"
+            index="03"
             title={t("studio.style.titleCustom")}
             collapsible
             collapseKey="recipe"
@@ -56,7 +56,7 @@ export function StyleGrid({ categoryId, coveredFields, onOpenManager }: { catego
             actions={
                 <>
                     <CopyPromptButton sections={recipeSections} />
-                    <SectionManageButton hint="管理视觉配方：内置可改、也能自己加" onClick={onOpenManager} />
+                    <SectionManageButton hint={t("studio.style.manageHint")} onClick={onOpenManager} />
                 </>
             }
         >

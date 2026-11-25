@@ -586,26 +586,31 @@ async function probeVertexConnectivity(config: Pick<AiConfig, "baseUrl" | "apiKe
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
     ];
-    // 并行探测：每个都是 maxOutputTokens: 1 的最小请求，串行会让人等太久。
-    const results = await Promise.allSettled(
-        probeModels.map((model) =>
-            axios.post(
+    // 串行探测：Gemini 3.6+ 不接受同一渠道同时存在多个 model run，并发的最小请求
+    // 会被整批拒绝，明明可用的 3.6 型号反而被误判成「未开通」。每个请求只有
+    // maxOutputTokens: 1，实际耗时很短，串行不会明显拖慢渠道配置。
+    const working: string[] = [];
+    const failures: unknown[] = [];
+    for (const model of probeModels) {
+        try {
+            await axios.post(
                 geminiApiUrl({ ...config, model }, "generateContent"),
                 { contents: [{ role: "user", parts: [{ text: "hi" }] }], generationConfig: { maxOutputTokens: 1 } },
                 { headers: geminiHeaders(config), timeout: 15000 },
-            ),
-        ),
-    );
-    const working = probeModels.filter((_, index) => results[index].status === "fulfilled");
+            );
+            working.push(model);
+        } catch (error) {
+            failures.push(error);
+        }
+    }
     if (working.length) return working;
 
     // 全军覆没：只有「全部 404」才说明端点可达、鉴权通过、只是没有可用文本型号；
     // 一旦出现鉴权/网络错误，必须原样抛出——那不是换型号能绕过的问题。
-    const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
-    const nonNotFound = failures.find((result) => statusOf(result.reason) !== 404);
-    if (nonNotFound) throw nonNotFound.reason;
+    const nonNotFound = failures.find((reason) => statusOf(reason) !== 404);
+    if (nonNotFound) throw nonNotFound;
     if (/aiplatform\.googleapis\.com/i.test(config.baseUrl)) return [];
-    throw failures[0]?.reason;
+    throw failures[0];
 }
 
 function withSystemMessage<T extends ResponseInputMessage>(config: AiConfig, messages: T[]): ResponseInputMessage[] {
@@ -946,7 +951,7 @@ function toGeminiContents(messages: ResponseInputMessage[], options?: { requireT
         }
         return [{ role: message.role === "assistant" ? "model" : "user", parts: toGeminiParts(message.content) }];
     });
-    return mergeGeminiContents(options?.requireThoughtSignature ? dropUnsignedFunctionCalls(contents) : contents);
+    return normalizeGeminiContents(options?.requireThoughtSignature ? dropUnsignedFunctionCalls(contents) : contents);
 }
 
 /**
@@ -979,16 +984,44 @@ function dropUnsignedFunctionCalls(contents: GeminiContent[]): GeminiContent[] {
     }).filter((content) => content.parts.length > 0);
 }
 
-/** 合并相邻的同角色内容，避免出现连续两个 model / user 轮次。 */
-function mergeGeminiContents(contents: GeminiContent[]): GeminiContent[] {
+/** part 是否有实际内容：空文本算空，图片 / 工具调用 / 签名都算有内容。 */
+function hasMeaningfulPart(part: GeminiPart) {
+    return part.text === undefined || part.text.trim().length > 0;
+}
+
+/**
+ * 归一化 contents，满足 Gemini 3.6+ / Vertex AI 对轮次结构的硬性要求：
+ *
+ * 1. 剔除空 turn —— 末尾残留空 model turn 会被判「以 model 结尾」
+ *    （Requests ending with a model turn are not supported）；
+ * 2. 合并相邻同角色，但 functionResponse 必须排在 turn 末尾：[functionResponse, text]
+ *    会被判非法边界并持续 400，这里统一重排成 [text, functionResponse]；
+ * 3. 保证最后一条是 user：非空 model 结尾时补一个占位 user turn。
+ *
+ * 历史会话里旧的 assistant/tool 顺序、自动催促插入的 user 文本都可能撞上这些规则，
+ * 所以每次发请求前都过一遍，而不是只在消息构造处保证。
+ */
+function normalizeGeminiContents(contents: GeminiContent[]): GeminiContent[] {
+    const cleaned = contents
+        .map((content) => ({ role: content.role, parts: content.parts.filter(hasMeaningfulPart) }))
+        .filter((content) => content.parts.length > 0);
+
     const merged: GeminiContent[] = [];
-    for (const content of contents) {
+    for (const content of cleaned) {
         const last = merged[merged.length - 1];
         if (last && last.role === content.role) {
-            last.parts = [...last.parts, ...content.parts];
+            const parts = [...last.parts, ...content.parts];
+            const hasResponse = parts.some((part) => part.functionResponse);
+            last.parts = hasResponse
+                ? [...parts.filter((part) => !part.functionResponse), ...parts.filter((part) => part.functionResponse)]
+                : parts;
             continue;
         }
         merged.push({ role: content.role, parts: [...content.parts] });
+    }
+
+    if (merged.length && merged[merged.length - 1].role !== "user") {
+        merged.push({ role: "user", parts: [{ text: "继续" }] });
     }
     return merged;
 }
@@ -1200,14 +1233,100 @@ function parseGeminiToolResponse(payload: GeminiPayload): ToolResponseResult {
  */
 const GEMINI_IMAGE_MODALITIES: string[][] = [["IMAGE"], ["TEXT", "IMAGE"]];
 
+/** 可被 AbortSignal 中断的延迟，用于串行请求之间让渠道结束上一轮。 */
+export function delay(ms: number, signal?: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(new DOMException("Aborted", "AbortError"));
+            return;
+        }
+        const timer = setTimeout(resolve, ms);
+        signal?.addEventListener(
+            "abort",
+            () => {
+                clearTimeout(timer);
+                reject(new DOMException("Aborted", "AbortError"));
+            },
+            { once: true },
+        );
+    });
+}
+
+/**
+ * 同一渠道连续发起图片请求的最小间隔。Gemini 3.x（尤其 3.6+）对「上一个 model run
+ * 还在 pending 就又来一个」会返回 400；429 也多是瞬时并发打爆限流。底层统一串行 +
+ * 间隔，比每个调用点各自 sleep 更可靠，也避免多入口（对话 / 生图 / 电商）互相打架。
+ */
+const IMAGE_SERIAL_GAP_MS = 2500;
+
+/** 429 / RESOURCE_EXHAUSTED 的最长重试次数与等待（4s、6s 递增）。 */
+const IMAGE_RATE_LIMIT_RETRIES = 2;
+const IMAGE_RATE_LIMIT_BACKOFF_MS = [4000, 6000];
+
+type ImageQueue = { tail: Promise<unknown>; lastAt: number };
+
+/** 按渠道端点分队列：同一渠道所有模型共享并发 1，不同渠道互不等待。 */
+const imageQueues = new Map<string, ImageQueue>();
+
+function imageQueueKey(config: Pick<AiConfig, "apiFormat" | "baseUrl">) {
+    return `${config.apiFormat}|${config.baseUrl}`;
+}
+
+function isRateLimitError(error: unknown) {
+    if (statusOf(error) === 429) return true;
+    return /resource[_ ]?exhausted|rate.?limit|too many requests|quota exceeded/i.test(readAxiosError(error, ""));
+}
+
+async function withRateLimitRetry<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    for (let attempt = 0; ; attempt += 1) {
+        try {
+            return await task();
+        } catch (error) {
+            if (signal?.aborted) throw error;
+            if (!isRateLimitError(error) || attempt >= IMAGE_RATE_LIMIT_RETRIES) throw error;
+            await delay(IMAGE_RATE_LIMIT_BACKOFF_MS[attempt], signal);
+        }
+    }
+}
+
+/**
+ * 图片请求统一入口：同一渠道串行排队（并发 1）并保证最小间隔；命中 429 时按
+ * 4s / 6s 退避重试最多 2 次。对话里的 edit_image、生图工作台多张、电商多张都走这里，
+ * 因此不会因为一轮里并发多个工具调用打爆渠道，也不会把 429 直接抛回给模型中断对话。
+ */
+export async function runImageRequest<T>(config: Pick<AiConfig, "apiFormat" | "baseUrl">, task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const key = imageQueueKey(config);
+    const queue = imageQueues.get(key) ?? { tail: Promise.resolve(), lastAt: 0 };
+    imageQueues.set(key, queue);
+    const run = queue.tail.then(async () => {
+        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        const wait = Math.max(0, queue.lastAt + IMAGE_SERIAL_GAP_MS - Date.now());
+        if (wait > 0) await delay(wait, signal);
+        try {
+            return await withRateLimitRetry(task, signal);
+        } finally {
+            queue.lastAt = Date.now();
+        }
+    });
+    // 队列尾部吞掉失败：单个请求失败不该卡死同一渠道后续请求。
+    queue.tail = run.catch(() => undefined);
+    return run;
+}
+
 async function requestGeminiImages(config: AiConfig, prompt: string, references: ReferenceImage[], count: number, options?: RequestOptions) {
-    // 多张图是并发发多次请求（count 来自偏好里的「张数」），其中一次被限流/拒答不该
-    // 把另外几张已经拿到的图一起丢掉，所以用 allSettled，只有全军覆没才把错误抛出去。
-    const settled = await Promise.allSettled(Array.from({ length: count }, () => requestGeminiImagesOnceWithFallback(config, prompt, references, options)));
-    const images = settled.flatMap((item) => (item.status === "fulfilled" ? item.value : []));
+    // 多张图逐张生成：Gemini 3.6+ 不接受并发的 model run，底层 runImageRequest 已按
+    // 渠道串行并保证间隔，这里只负责顺序与「部分失败不丢已拿到图」的容错。
+    const images: Array<{ id: string; dataUrl: string }> = [];
+    let firstError: unknown;
+    for (let index = 0; index < count; index += 1) {
+        try {
+            images.push(...(await requestGeminiImagesOnceWithFallback(config, prompt, references, options)));
+        } catch (error) {
+            firstError ??= error;
+        }
+    }
     if (images.length) return images;
-    const failure = settled.find((item): item is PromiseRejectedResult => item.status === "rejected");
-    throw failure?.reason ?? new Error(apiText("geminiNoImage"));
+    throw firstError ?? new Error(apiText("geminiNoImage"));
 }
 
 async function requestGeminiImagesOnceWithFallback(config: AiConfig, prompt: string, references: ReferenceImage[], options?: RequestOptions) {
@@ -1230,13 +1349,17 @@ async function requestGeminiImagesOnce(config: AiConfig, prompt: string, referen
     for (const image of references) {
         parts.push(toGeminiImagePart(await imageToDataUrl(image)));
     }
-    const response = await axios.post<GeminiPayload>(
-        geminiApiUrl(config, "generateContent"),
-        {
-            ...toGeminiBody(config, [{ role: "user", content: prompt }], { generationConfig: buildGeminiImageGenerationConfig(config, responseModalities) }),
-            contents: [{ role: "user", parts }],
-        },
-        { headers: geminiHeaders(config), signal: options?.signal, timeout: IMAGE_REQUEST_TIMEOUT_MS },
+    const response = await runImageRequest(
+        config,
+        () => axios.post<GeminiPayload>(
+            geminiApiUrl(config, "generateContent"),
+            {
+                ...toGeminiBody(config, [{ role: "user", content: prompt }], { generationConfig: buildGeminiImageGenerationConfig(config, responseModalities) }),
+                contents: [{ role: "user", parts }],
+            },
+            { headers: geminiHeaders(config), signal: options?.signal, timeout: IMAGE_REQUEST_TIMEOUT_MS },
+        ),
+        options?.signal,
     );
     return parseGeminiImagePayload(response.data);
 }
@@ -1344,26 +1467,30 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
     const background = normalizeBackground(config.background);
     const referenceUrls = (await Promise.all((options?.references || []).map((image) => imageToDataUrl(image)))).filter(Boolean) as string[];
     try {
-        const response = await axios.post<ImageApiResponse>(
-            aiApiUrl(requestConfig, "/images/generations"),
-            {
-                model: requestConfig.model,
-                prompt: withSystemPrompt(requestConfig, prompt),
-                n,
-                ...(quality ? { quality } : {}),
-                ...sizeParams,
-                ...(background ? { background } : {}),
-                // doubao-seedream / kolors 这类把图生图挂在 generations 上的站，参考图走 image 字段
-                ...(referenceUrls.length ? { image: referenceUrls } : {}),
-                // gpt-image models reject response_format; they always return b64.
-                ...(/gpt-image/.test(requestConfig.model) ? {} : { response_format: "b64_json" }),
-                output_format: IMAGE_OUTPUT_FORMAT,
-            },
-            {
-                headers: aiHeaders(requestConfig, "application/json"),
-                signal: options?.signal,
-                timeout: IMAGE_REQUEST_TIMEOUT_MS,
-            },
+        const response = await runImageRequest(
+            requestConfig,
+            () => axios.post<ImageApiResponse>(
+                aiApiUrl(requestConfig, "/images/generations"),
+                {
+                    model: requestConfig.model,
+                    prompt: withSystemPrompt(requestConfig, prompt),
+                    n,
+                    ...(quality ? { quality } : {}),
+                    ...sizeParams,
+                    ...(background ? { background } : {}),
+                    // doubao-seedream / kolors 这类把图生图挂在 generations 上的站，参考图走 image 字段
+                    ...(referenceUrls.length ? { image: referenceUrls } : {}),
+                    // gpt-image models reject response_format; they always return b64.
+                    ...(/gpt-image/.test(requestConfig.model) ? {} : { response_format: "b64_json" }),
+                    output_format: IMAGE_OUTPUT_FORMAT,
+                },
+                {
+                    headers: aiHeaders(requestConfig, "application/json"),
+                    signal: options?.signal,
+                    timeout: IMAGE_REQUEST_TIMEOUT_MS,
+                },
+            ),
+            options?.signal,
         );
         const images = await parseImagePayload(response.data, requestConfig.baseUrl);
         return images;
@@ -1444,7 +1571,11 @@ export async function requestEdit(config: AiConfig, prompt: string, references: 
     if (nativeMask) formData.set("mask", dataUrlToFile({ ...nativeMask, dataUrl: await imageToDataUrl(nativeMask) }));
 
     try {
-        const response = await axios.post<ImageApiResponse>(aiApiUrl(requestConfig, "/images/edits"), formData, { headers: aiHeaders(requestConfig), signal: options?.signal, timeout: IMAGE_REQUEST_TIMEOUT_MS });
+        const response = await runImageRequest(
+            requestConfig,
+            () => axios.post<ImageApiResponse>(aiApiUrl(requestConfig, "/images/edits"), formData, { headers: aiHeaders(requestConfig), signal: options?.signal, timeout: IMAGE_REQUEST_TIMEOUT_MS }),
+            options?.signal,
+        );
         const images = await parseImagePayload(response.data, requestConfig.baseUrl);
         return images;
     } catch (error) {

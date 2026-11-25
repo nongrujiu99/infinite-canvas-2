@@ -66,7 +66,7 @@ export function LookPicker({ onManageScenes }: { onManageScenes?: () => void }) 
             actions={
                 <>
                     <CopyPromptButton sections={promptSections} />
-                    {onManageScenes ? <SectionManageButton hint="管理场景：内置可改、也能自己加" onClick={onManageScenes} /> : null}
+                    {onManageScenes ? <SectionManageButton hint={t("studio.look.manageScenesHint")} onClick={onManageScenes} /> : null}
                 </>
             }
         >

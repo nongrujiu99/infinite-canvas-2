@@ -78,7 +78,12 @@ export function StudioSettings({ config, onModelChange }: { config: AiConfig; on
         const values = mediaScaleOptionsForModel(activeModel, config.apiFormat).filter((item) => item !== "auto") as string[];
         // 历史存下来的档位在当前模型上不可用时仍然显示出来，避免下拉空着
         const list = values.includes(scale) ? values : [scale, ...values];
-        return list.map((value) => ({ value, label: `${value.toUpperCase()} · ${pixelLabel(value, ratio, activeModel, config.apiFormat)}` }));
+        return list.map((value) => ({
+            value,
+            // 下拉项写清像素；触发框位置只够放档位，所以另给一个短标签
+            label: `${value.toUpperCase()} · ${pixelLabel(value, ratio, activeModel, config.apiFormat)}`,
+            short: value.toUpperCase(),
+        }));
     }, [activeModel, config.apiFormat, ratio, scale]);
 
     // 手拖过的框优先；没拖过就用档位换算，旧存档也能在画布上看到自己的位置
@@ -132,7 +137,12 @@ export function StudioSettings({ config, onModelChange }: { config: AiConfig; on
                 </div>
             )}
 
-            <div className="mt-2 grid grid-cols-2 gap-1.5">
+            {/*
+             * 比例 / 张数 / 分辨率 三项并排一行。分辨率原来独占整行，但它的值（2K）只有两个字，
+             * 占一行 48px 只为放下一串像素数字不值。现在触发框只显示档位，像素留给下拉项与悬浮提示，
+             * 三列各约 80px 也放得下 1:1 与 2K。
+             */}
+            <div className="mt-2 grid grid-cols-3 gap-1.5">
                 <label className="min-w-0">
                     <span className={FIELD_LABEL}>{t("studio.settings.ratio")}</span>
                     <Select size="small" className="w-full" value={ratio} onChange={setRatio} options={ratioOptions} />
@@ -141,9 +151,11 @@ export function StudioSettings({ config, onModelChange }: { config: AiConfig; on
                     <span className={FIELD_LABEL}>{t("studio.settings.count")}</span>
                     <InputNumber size="small" className="w-full" min={1} max={4} value={count} onChange={(value) => setCount(Number(value) || 1)} />
                 </label>
-                <label className="col-span-2 min-w-0">
+                <label className="min-w-0">
                     <span className={FIELD_LABEL}>{t("studio.settings.resolution")}</span>
-                    <Select size="small" className="w-full" value={scale} onChange={setScale} options={scaleOptions} />
+                    <Tooltip title={pixelLabel(scale, ratio, activeModel, config.apiFormat)} mouseEnterDelay={0.5}>
+                        <Select size="small" className="w-full" value={scale} onChange={setScale} options={scaleOptions} popupMatchSelectWidth={false} optionLabelProp="short" />
+                    </Tooltip>
                 </label>
             </div>
 

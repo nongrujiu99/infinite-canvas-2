@@ -1374,6 +1374,14 @@ export default {
     },
     studio: {
         subtitle: "Upload a product shot, pick a visual recipe, and get marketplace-ready images.",
+        mode: {
+            product: "Product",
+            text: "Text to image",
+            edit: "Image to image",
+            pending: "The input form for this mode is not wired up yet — adjust the output settings here for now.",
+            pendingShort: "Form pending",
+            switchHint: "Switch how images are made; all three modes share one result wall",
+        },
         noChannel: "No image channel configured",
         noChannelHint: "Fill in Base URL and API Key in Settings first — analysis and generation both need it.",
         noVisionChannel: "Analysis channel not configured, auto-detect is off",
@@ -1482,6 +1490,7 @@ export default {
         },
         settings: {
             title: "Generation",
+            outputTitle: "Output",
             angle: "Camera",
             keepAngle: "Keep angle",
             changeAngle: "Change angle",
@@ -1532,6 +1541,7 @@ export default {
         },
         generate: {
             action: "Generate",
+            actionImage: "Generate image",
             running: "Generating…",
             cancel: "Cancel",
             missingInput: "Upload a product photo and pick a style first",
@@ -1554,6 +1564,9 @@ export default {
         result: {
             empty: "No results yet",
             emptyHint: "Upload a product photo and pick a style, then hit Generate — results land here.",
+            emptyHintText: "Write a prompt on the left and hit Generate — results land here.",
+            emptyHintEdit: "Upload 1–4 source images, describe the change, and results land here.",
+            tagProduct: "E-commerce",
             working: "Generating",
             workingMeta: "{{count}} image(s) · {{seconds}}s",
             workingCell: "Rendering",

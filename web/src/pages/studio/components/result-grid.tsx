@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { PromptTemplateDialog, type PromptTemplateDraft } from "@/components/prompts/prompt-template-dialog";
+import { STUDIO_MODE_LABEL_KEY } from "@/constant/studio/modes";
 import { useConfirmDelete } from "@/hooks/use-confirm-delete";
 import { parseAspectRatio } from "@/lib/media-size";
 import { cn } from "@/lib/utils";
@@ -184,7 +185,7 @@ function ResultImage({ item, dimmed, ready }: { item: StudioResult; dimmed: bool
     return (
         <Image
             src={item.dataUrl}
-            alt={item.styleName}
+            alt={item.label}
             className="size-full object-cover"
             style={{ width: "100%", height: "100%", ...(dimmed ? { opacity: 0.5 } : null) }}
             preview={{ cover: <Maximize2 className="size-4" /> }}
@@ -199,6 +200,7 @@ export function ResultGrid() {
     const confirmDelete = useConfirmDelete();
     const results = useEcomStudioStore((state) => state.results);
     const resultsReady = useEcomStudioStore((state) => state.resultsReady);
+    const mode = useEcomStudioStore((state) => state.mode);
     const generating = useEcomStudioStore((state) => state.generating);
     // 骨架卡只认生成开始时的快照：生成中改张数 / 比例不该影响正在跑的这批
     const pendingCount = useEcomStudioStore((state) => state.pendingCount);
@@ -227,15 +229,18 @@ export function ResultGrid() {
         seenIds.current = results.map((item) => item.id);
     }, [results]);
 
+    /** 素材与模板的标签：产品图沿用「电商生图」，文生图/图生图用模式名。 */
+    const tagsOf = (item: StudioResult) => [item.mode === "product" ? t("studio.result.tagProduct") : t(STUDIO_MODE_LABEL_KEY[item.mode]), item.label];
+
     const saveToAssets = (item: StudioResult) => {
         addAsset({
             kind: "image",
-            title: `${item.styleName} · ${item.ratio}`,
+            title: `${item.label} · ${item.ratio}`,
             coverUrl: item.dataUrl,
-            tags: ["电商生图", item.styleName],
+            tags: tagsOf(item),
             source: "ecom-studio",
             data: { dataUrl: item.dataUrl, storageKey: item.storageKey, width: item.width, height: item.height, bytes: item.bytes, mimeType: item.mimeType },
-            metadata: { prompt: item.prompt, extraPrompt: item.extraPrompt, styleId: item.styleId, ratio: item.ratio, anglePolicy: item.anglePolicy },
+            metadata: { prompt: item.prompt, extraPrompt: item.extraPrompt, mode: item.mode, label: item.label, styleId: item.styleId, ratio: item.ratio, anglePolicy: item.anglePolicy },
         });
         message.success(t("studio.result.savedToAssets"));
     };
@@ -243,7 +248,9 @@ export function ResultGrid() {
     const download = (item: StudioResult) => {
         const link = document.createElement("a");
         link.href = item.dataUrl;
-        link.download = `ecom-${item.styleId}-${item.ratio.replace(":", "x")}-${item.id}.png`;
+        // 产品图沿用 `ecom-配方-比例-id`；另两种没有配方，用 `image-模式` 打头
+        const slug = item.mode === "product" ? `ecom-${item.styleId ?? "style"}` : `image-${item.mode}`;
+        link.download = `${slug}-${item.ratio.replace(":", "x")}-${item.id}.png`;
         link.click();
     };
 
@@ -254,7 +261,7 @@ export function ResultGrid() {
     const confirmRemove = (item: StudioResult) => {
         confirmDelete({
             title: t("studio.result.removeConfirm"),
-            content: t("studio.result.removeConfirmHint", { name: `${item.styleName} · ${item.ratio}` }),
+            content: t("studio.result.removeConfirmHint", { name: `${item.label} · ${item.ratio}` }),
             okText: t("studio.result.remove"),
             onOk: () => removeResult(item.id),
         });
@@ -278,7 +285,7 @@ export function ResultGrid() {
         const item = templateOf;
         if (!item) return;
         addPromptTemplate({
-            title: title || `${item.styleName} · ${item.ratio}`,
+            title: title || `${item.label} · ${item.ratio}`,
             prompt,
             coverUrl: item.dataUrl,
             coverStorageKey: item.storageKey,
@@ -314,13 +321,16 @@ export function ResultGrid() {
         return distribute(cells, columnCount);
     }, [columnCount, pending, pendingAspect, pendingDelivered, results]);
 
+    // 空态提示跟着模式走：文生图没有产品图可上传，照搬电商那句会让人找不到东西
+    const emptyHint = mode === "product" ? t("studio.result.emptyHint") : mode === "text" ? t("studio.result.emptyHintText") : t("studio.result.emptyHintEdit");
+
     if (!results.length && !pending) {
         return (
             <div className="flex h-full min-h-[15rem] items-center justify-center">
                 <div className="flex max-w-[22rem] flex-col items-center gap-1.5 px-6 text-center">
                     <Images className="mb-1 size-5 text-muted-foreground/40" strokeWidth={1.5} />
                     <p className="text-sm font-medium text-foreground">{t("studio.result.empty")}</p>
-                    <p className="text-xs leading-5 text-muted-foreground">{t("studio.result.emptyHint")}</p>
+                    <p className="text-xs leading-5 text-muted-foreground">{emptyHint}</p>
                 </div>
             </div>
         );
@@ -402,7 +412,7 @@ export function ResultGrid() {
                                         </div>
                                     </div>
                                     <figcaption className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground">
-                                        <span className="min-w-0 truncate">{cell.item.styleName}</span>
+                                        <span className="min-w-0 truncate">{cell.item.label}</span>
                                         <span className="opacity-40">·</span>
                                         <span className="shrink-0 tabular-nums">{cell.item.ratio}</span>
                                     </figcaption>
@@ -452,10 +462,10 @@ export function ResultGrid() {
                 open={Boolean(templateOf)}
                 coverUrl={templateOf?.dataUrl || ""}
                 value={{
-                    title: templateOf ? `${templateOf.styleName} · ${templateOf.ratio}` : "",
+                    title: templateOf ? `${templateOf.label} · ${templateOf.ratio}` : "",
                     prompt: templateOf?.prompt || "",
                     category: "",
-                    tags: templateOf ? ["电商生图", templateOf.styleName] : [],
+                    tags: templateOf ? tagsOf(templateOf) : [],
                 }}
                 onSave={saveAsTemplate}
                 onClose={() => setTemplateOf(null)}

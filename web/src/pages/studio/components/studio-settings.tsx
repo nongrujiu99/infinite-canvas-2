@@ -1,4 +1,4 @@
-import { InputNumber, Select, Switch, Tooltip } from "antd";
+import { Switch, Tooltip } from "antd";
 import { ChevronDown, Info } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -8,17 +8,14 @@ import { findEcomAngle } from "@/constant/ecom/categories";
 import { supportsImageEditModel } from "@/lib/canvas/image-edit-preferences";
 import { displaySubjectBox, SUBJECT_SCALE_VALUES, subjectWidthPercent } from "@/lib/ecom/framing";
 import { ANGLE_RISK_LABEL, suggestAngleChanges } from "@/lib/ecom/style-match";
-import { adaptMediaSizeToModel, imageSizePresets, mediaRatioOptionsForModel, mediaScaleOptionsForModel, parsePixelSize } from "@/lib/media-size";
 import { cn } from "@/lib/utils";
 import { useActiveEcomStyles } from "@/stores/studio/use-ecom-style-store";
 import { useEcomStudioStore } from "@/stores/studio/use-ecom-studio-store";
 import { resolveModelForCapability, type AiConfig } from "@/stores/use-config-store";
 import type { EcomSubjectScale } from "@/types/ecom";
 import { FramingCanvas } from "./framing-canvas";
+import { FIELD_LABEL, OutputModelField, OutputSizeFields, PICKER } from "./output-settings";
 import { StudioSection } from "./section";
-
-const FIELD_LABEL = "mb-1 block text-xs font-medium tracking-wide text-muted-foreground";
-const PICKER = "h-7 w-full rounded-lg bg-transparent px-1.5 text-xs";
 
 /** 占比档位的文案键；生成栏摘要也要用，所以导出。 */
 export const SCALE_LABEL_KEY: Record<EcomSubjectScale, string> = {
@@ -37,8 +34,6 @@ export function StudioSettings({ config, onModelChange }: { config: AiConfig; on
     const anglePolicy = useEcomStudioStore((state) => state.anglePolicy);
     const targetAngle = useEcomStudioStore((state) => state.targetAngle);
     const ratio = useEcomStudioStore((state) => state.ratio);
-    const scale = useEcomStudioStore((state) => state.scale);
-    const count = useEcomStudioStore((state) => state.count);
     const subjectScale = useEcomStudioStore((state) => state.subjectScale);
     const subjectAnchor = useEcomStudioStore((state) => state.subjectAnchor);
     const subjectBox = useEcomStudioStore((state) => state.subjectBox);
@@ -48,9 +43,6 @@ export function StudioSettings({ config, onModelChange }: { config: AiConfig; on
     const visionModel = useEcomStudioStore((state) => state.visionModel);
     const setAnglePolicy = useEcomStudioStore((state) => state.setAnglePolicy);
     const setTargetAngle = useEcomStudioStore((state) => state.setTargetAngle);
-    const setRatio = useEcomStudioStore((state) => state.setRatio);
-    const setScale = useEcomStudioStore((state) => state.setScale);
-    const setCount = useEcomStudioStore((state) => state.setCount);
     const setSubjectScale = useEcomStudioStore((state) => state.setSubjectScale);
     const setSubjectBox = useEcomStudioStore((state) => state.setSubjectBox);
     const setWithReferenceImage = useEcomStudioStore((state) => state.setWithReferenceImage);
@@ -65,26 +57,6 @@ export function StudioSettings({ config, onModelChange }: { config: AiConfig; on
 
     const activeModel = model || config.model || config.imageModel;
     const multiImageOk = supportsImageEditModel(config, activeModel, "reference", 2);
-
-    // 比例取模型能接受的档位；分辨率下拉直接给出最终会请求的像素，换比例时数字跟着变
-    const ratioOptions = useMemo(
-        () =>
-            mediaRatioOptionsForModel(activeModel, config.apiFormat)
-                .filter((item) => item.value !== "auto")
-                .map((item) => ({ value: item.value, label: item.value })),
-        [activeModel, config.apiFormat],
-    );
-    const scaleOptions = useMemo(() => {
-        const values = mediaScaleOptionsForModel(activeModel, config.apiFormat).filter((item) => item !== "auto") as string[];
-        // 历史存下来的档位在当前模型上不可用时仍然显示出来，避免下拉空着
-        const list = values.includes(scale) ? values : [scale, ...values];
-        return list.map((value) => ({
-            value,
-            // 下拉项写清像素；触发框位置只够放档位，所以另给一个短标签
-            label: `${value.toUpperCase()} · ${pixelLabel(value, ratio, activeModel, config.apiFormat)}`,
-            short: value.toUpperCase(),
-        }));
-    }, [activeModel, config.apiFormat, ratio, scale]);
 
     // 手拖过的框优先；没拖过就用档位换算，旧存档也能在画布上看到自己的位置
     const framingBox = useMemo(() => displaySubjectBox({ box: subjectBox, scale: subjectScale, anchor: subjectAnchor, ratio }), [subjectBox, subjectScale, subjectAnchor, ratio]);
@@ -138,25 +110,11 @@ export function StudioSettings({ config, onModelChange }: { config: AiConfig; on
             )}
 
             {/*
-             * 比例 / 张数 / 分辨率 三项并排一行。分辨率原来独占整行，但它的值（2K）只有两个字，
-             * 占一行 48px 只为放下一串像素数字不值。现在触发框只显示档位，像素留给下拉项与悬浮提示，
-             * 三列各约 80px 也放得下 1:1 与 2K。
+             * 比例 / 张数 / 分辨率 三项并排一行，抽在 OutputSizeFields 里，
+             * 文生图/图生图复用同一块；这里的位置与拆分前一致。
              */}
-            <div className="mt-2 grid grid-cols-3 gap-1.5">
-                <label className="min-w-0">
-                    <span className={FIELD_LABEL}>{t("studio.settings.ratio")}</span>
-                    <Select size="small" className="w-full" value={ratio} onChange={setRatio} options={ratioOptions} />
-                </label>
-                <label className="min-w-0">
-                    <span className={FIELD_LABEL}>{t("studio.settings.count")}</span>
-                    <InputNumber size="small" className="w-full" min={1} max={4} value={count} onChange={(value) => setCount(Number(value) || 1)} />
-                </label>
-                <label className="min-w-0">
-                    <span className={FIELD_LABEL}>{t("studio.settings.resolution")}</span>
-                    <Tooltip title={pixelLabel(scale, ratio, activeModel, config.apiFormat)} mouseEnterDelay={0.5}>
-                        <Select size="small" className="w-full" value={scale} onChange={setScale} options={scaleOptions} popupMatchSelectWidth={false} optionLabelProp="short" />
-                    </Tooltip>
-                </label>
+            <div className="mt-2">
+                <OutputSizeFields config={config} />
             </div>
 
             {/*
@@ -186,16 +144,23 @@ export function StudioSettings({ config, onModelChange }: { config: AiConfig; on
             {/* 把「按比例算出来多大」直接写出来：用户才知道这个档位在当前比例下到底意味着什么 */}
             {framingHint ? <p className="mt-1 text-xs leading-4 text-muted-foreground">{framingHint}</p> : null}
 
-            {/* 窄列里模型名和「高级」抢同一行会把模型名截成 gpt-ima…，所以「高级」上移到标签行，模型独占整行 */}
+            {/* 模型独占整行，右侧标签行留给「高级」；下拉本体与文生图/图生图共用同一个组件 */}
             <div className="mt-2.5">
-                <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className={cn(FIELD_LABEL, "mb-0")}>{t("studio.settings.model")}</span>
-                    <button type="button" onClick={() => setAdvanced((value) => !value)} className="flex shrink-0 items-center gap-1 rounded-lg px-1 py-0.5 text-xs text-muted-foreground transition hover:bg-muted hover:text-foreground">
-                        {t("studio.settings.advanced")}
-                        <ChevronDown className={cn("size-3 transition-transform", advanced && "rotate-180")} />
-                    </button>
-                </div>
-                <ModelPicker config={config} value={activeModel} onChange={onModelChange} capability="image" fullWidth className={PICKER} />
+                <OutputModelField
+                    config={config}
+                    value={activeModel}
+                    onChange={onModelChange}
+                    action={
+                        <button
+                            type="button"
+                            onClick={() => setAdvanced((value) => !value)}
+                            className="flex shrink-0 items-center gap-1 rounded-lg px-1 py-0.5 text-xs text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                        >
+                            {t("studio.settings.advanced")}
+                            <ChevronDown className={cn("size-3 transition-transform", advanced && "rotate-180")} />
+                        </button>
+                    }
+                />
             </div>
 
             {advanced ? (
@@ -222,13 +187,6 @@ export function StudioSettings({ config, onModelChange }: { config: AiConfig; on
             ) : null}
         </StudioSection>
     );
-}
-
-/** 分辨率下拉里显示最终像素：模型只认比例参数时会收敛到最接近的档位，所以这里给的是实际会请求的尺寸。 */
-function pixelLabel(scale: string, ratio: string, model: string, apiFormat: AiConfig["apiFormat"]) {
-    const preset = imageSizePresets[scale]?.[ratio] ?? ratio;
-    const pixels = parsePixelSize(adaptMediaSizeToModel(preset, model, apiFormat));
-    return pixels ? `${pixels.width} × ${pixels.height}` : preset;
 }
 
 function Segment({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {

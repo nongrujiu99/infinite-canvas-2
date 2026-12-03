@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { findEcomAngle } from "@/constant/ecom/categories";
+import { STUDIO_MODE_LABEL_KEY } from "@/constant/studio/modes";
 import { PageHeader } from "@/components/layout/page-header";
 import { composeFramedProduct } from "@/lib/ecom/frame-compose";
 import { describeSubjectBox, displaySubjectBox } from "@/lib/ecom/framing";
@@ -20,9 +21,12 @@ import { digestsOf, useEcomStudioStore } from "@/stores/studio/use-ecom-studio-s
 import { isModelChannelConfigured, modelOptionName, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
 import { ExtraPromptField } from "./components/extra-prompt-field";
+import { ModeRail, ModeSegment } from "./components/mode-rail";
+import { OutputSettings } from "./components/output-settings";
 import { ProductUploader } from "./components/product-uploader";
 import { ReferenceSlot } from "./components/reference-slot";
 import { ResultGrid } from "./components/result-grid";
+import { StudioSection } from "./components/section";
 import { StudioSettings } from "./components/studio-settings";
 import { StyleGrid, styleCoveredFields } from "./components/style-grid";
 import { VisualManager } from "./components/visual-manager";
@@ -35,6 +39,8 @@ export default function EcomStudioPage() {
     const abortRef = useRef<AbortController | null>(null);
 
     const productImage = useEcomStudioStore((state) => state.productImage);
+    const mode = useEcomStudioStore((state) => state.mode);
+    const setMode = useEcomStudioStore((state) => state.setMode);
     const analysis = useEcomStudioStore((state) => state.analysis);
     const paletteIndex = useEcomStudioStore((state) => state.paletteIndex);
     const anglePolicy = useEcomStudioStore((state) => state.anglePolicy);
@@ -76,7 +82,9 @@ export default function EcomStudioPage() {
     const activeModel = model || config.model || config.imageModel;
     // 凭据挂在渠道上，不是顶层字段：按模型反查渠道才是准确判断
     const channelReady = isModelChannelConfigured(config, activeModel);
-    const ready = Boolean(productImage && style && channelReady);
+    const isProduct = mode === "product";
+    // 文生图/图生图的表单还没接上（T4/T5），先不放开生成；产品图沿用原来的三项就绪条件
+    const ready = isProduct && Boolean(productImage && style && channelReady);
 
     const buildRequestConfig = useCallback((): AiConfig => {
         const rawSize = imageSizePresets[scale]?.[ratio] ?? imageSizePresets["2k"]["1:1"];
@@ -94,6 +102,8 @@ export default function EcomStudioPage() {
     );
 
     const handleGenerate = useCallback(async () => {
+        // 另外两种模式还没有各自的提示词与表单，按钮也一直禁用；这里再挡一次，避免将来漏掉分支时误发产品图请求
+        if (!isProduct) return;
         if (!productImage || !style) {
             message.warning(t("studio.generate.missingInput"));
             return;
@@ -159,8 +169,9 @@ export default function EcomStudioPage() {
                         bytes: uploaded.bytes,
                         mimeType: uploaded.mimeType,
                         prompt,
+                        mode: "product",
+                        label: style.name,
                         styleId: style.id,
-                        styleName: style.name,
                         ratio,
                         requestSize: imageSizePresets[scale]?.[ratio] ?? "",
                         anglePolicy,
@@ -197,6 +208,7 @@ export default function EcomStudioPage() {
         buildRequestConfig,
         channelReady,
         digests,
+        isProduct,
         markDelivered,
         message,
         paletteIndex,
@@ -223,9 +235,16 @@ export default function EcomStudioPage() {
     const angleLabel = anglePolicy === "change" && targetAngle ? findEcomAngle(targetAngle)?.name : undefined;
     // 构图动过才写进摘要，默认「自动」时摘要与以前一样
     const framingLabel = activeFraming ? t("studio.settings.occupancyRecap", { value: describeSubjectBox(activeFraming) }) : "";
-    const recap = [style?.name ?? "", angleLabel ?? t("studio.settings.keepAngle"), ratio, scale.toUpperCase(), `×${count}`, framingLabel].filter(Boolean).join("  ·  ");
-    // 补充描述并进摘要行：正文已在输入框里，这里只留一个「已带上」的标记，悬停可看全文
-    const extraText = normalizeExtraPrompt(extraPrompt);
+    /*
+     * 摘要按模式拼：配方、机位、构图都是产品图专有，文生图/图生图只留输出参数。
+     * 抄同一句会给文生图显示「保角 · 配方名」，看起来像参数串台。
+     */
+    const recapParts = isProduct
+        ? [style?.name ?? "", angleLabel ?? t("studio.settings.keepAngle"), ratio, scale.toUpperCase(), `×${count}`, framingLabel]
+        : [ratio, scale.toUpperCase(), `×${count}`];
+    const recap = recapParts.filter(Boolean).join("  ·  ");
+    // 补充描述只属于产品图模式；切到另外两种时不要把上一模式写的内容带进摘要
+    const extraText = isProduct ? normalizeExtraPrompt(extraPrompt) : "";
     const recapTitle = extraText ? `${recap}\n${t("studio.style.extra")}：${extraText}` : recap;
 
     /**
@@ -238,53 +257,82 @@ export default function EcomStudioPage() {
         return references.length ? t("studio.generate.supplyPriceHintWithRef") : t("studio.generate.supplyPriceHint");
     }, [generateError, references.length, t]);
 
+    /*
+     * 渠道状态胶囊：xl 以下留在页头右上角；xl 以上同一信息收进竖栏底部，
+     * 所以页头这一份只在窄屏渲染，不是重复展示。
+     */
+    const channelChip = (
+        <Tooltip title={channelReady ? t("studio.settings.model") : t("studio.noChannelHint")}>
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
+                <span className={cn("size-1.5 rounded-full", channelReady ? "bg-emerald-500" : "bg-amber-500")} />
+                <span className="max-w-[9rem] truncate">{modelOptionName(activeModel)}</span>
+            </span>
+        </Tooltip>
+    );
+
     return (
         // 外壳内容区是 overflow-hidden（画布要全屏铺满），页面自己不提供滚动就会被裁掉。
-        // 小屏整页滚动，大屏两栏各自滚动：控制区缩成窄栏后，结果区不再被挤到屏幕外。
+        // 小屏整页滚动，大屏各栏自己滚动：三栏并排后结果区不再被挤到屏幕外。
         <div className="flex h-full flex-col overflow-hidden">
             <div className="min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
                 <div className="mx-auto flex w-full max-w-7xl flex-col px-4 pt-4 pb-3 sm:px-6 lg:h-full lg:min-h-0 lg:pb-4">
-                    <PageHeader
-                        title={t("navigation.image")}
-                        description={t("studio.subtitle")}
-                        className="mb-3 shrink-0"
-                        actions={
-                            /* 把原来压满整行的大号 Alert 收成一个状态点：配置与否一眼可见，但不占版面 */
-                            <Tooltip title={channelReady ? t("studio.settings.model") : t("studio.noChannelHint")}>
-                                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
-                                    <span className={cn("size-1.5 rounded-full", channelReady ? "bg-emerald-500" : "bg-amber-500")} />
-                                    <span className="max-w-[9rem] truncate">{modelOptionName(activeModel)}</span>
-                                </span>
-                            </Tooltip>
-                        }
-                    />
+                    {/*
+                     * xl 以上标题与模式入口都在左侧竖栏里，这一行整块不渲染；
+                     * xl 以下竖栏放不下（会把结果墙压到 300px 出头），标题回到顶部、模式变成一条横向分段。
+                     */}
+                    <PageHeader title={t("navigation.image")} description={t("studio.subtitle")} className="mb-3 shrink-0 xl:hidden" actions={channelChip} />
+                    <ModeSegment mode={mode} onSelect={setMode} className="mb-3 shrink-0 sm:max-w-[18rem] xl:hidden" />
 
                     {/*
-                     * 左侧是控制栏（自己滚动，生成条常驻底部），右侧只放结果。
-                     * 控制栏内部再分两列：产品图 + 场景风格 ｜ 参考图 + 生成设置，
-                     * 两列等高、竖线贯穿到底，短的那列留白而不是把整块面板撑高。
+                     * 三栏：模式竖栏（xl 以上）｜控制区（自己滚动，生成条常驻底部）｜结果墙。
+                     * 控制区在产品图模式下内部再分两列（产品图+配方 / 参考图+设置），
+                     * 两列等高、竖线贯穿到底；另外两种模式单列，只放输入与输出参数。
                      */}
-                    <div className="grid min-h-0 gap-3 lg:flex-1 lg:grid-cols-[minmax(0,34rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,36rem)_minmax(0,1fr)]">
+                    <div className="grid min-h-0 gap-3 lg:flex-1 lg:grid-cols-[minmax(0,34rem)_minmax(0,1fr)] xl:grid-cols-[8.5rem_minmax(0,32rem)_minmax(0,1fr)]">
+                        <ModeRail
+                            mode={mode}
+                            onSelect={setMode}
+                            channelReady={channelReady}
+                            modelName={modelOptionName(activeModel)}
+                            subtitle={t("studio.subtitle")}
+                            className="hidden xl:flex"
+                        />
+
                         <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
                             <div className="min-h-0 flex-1 overflow-y-auto">
-                                <div className="grid sm:min-h-full sm:grid-cols-2 sm:divide-x sm:divide-border">
-                                    <div className="flex min-w-0 flex-col divide-y divide-border">
-                                        <ProductUploader config={config} />
-                                        <StyleGrid categoryId={analysis?.category} coveredFields={coveredFields} onOpenManager={() => setManagerOpen(true)} />
-                                        {/*
-                                         * 手写补充独立成块，不挂在 02 里。
-                                         * 它进的是 [Operator notes]，四条生成路径共用，作用域只到场景层；
-                                         * 放进配方区块会让人以为它只对配方生效，区块一折叠还会把它一起收走。
-                                         */}
-                                        <div className="px-3.5 py-2.5 sm:px-4">
-                                            <ExtraPromptField bare />
+                                {isProduct ? (
+                                    <div className="grid sm:min-h-full sm:grid-cols-2 sm:divide-x sm:divide-border">
+                                        <div className="flex min-w-0 flex-col divide-y divide-border">
+                                            <ProductUploader config={config} />
+                                            <StyleGrid categoryId={analysis?.category} coveredFields={coveredFields} onOpenManager={() => setManagerOpen(true)} />
+                                            {/*
+                                             * 手写补充独立成块，不挂在 02 里。
+                                             * 它进的是 [Operator notes]，四条生成路径共用，作用域只到场景层；
+                                             * 放进配方区块会让人以为它只对配方生效，区块一折叠还会把它一起收走。
+                                             */}
+                                            <div className="px-3.5 py-2.5 sm:px-4">
+                                                <ExtraPromptField bare />
+                                            </div>
+                                        </div>
+                                        <div className="flex min-w-0 flex-col divide-y divide-border">
+                                            <ReferenceSlot config={config} />
+                                            <StudioSettings config={config} onModelChange={setModel} />
                                         </div>
                                     </div>
-                                    <div className="flex min-w-0 flex-col divide-y divide-border">
-                                        <ReferenceSlot config={config} />
-                                        <StudioSettings config={config} onModelChange={setModel} />
+                                ) : (
+                                    /*
+                                     * 文生图/图生图：表单还没接上，先给出输入区占位 + 共用的输出参数，
+                                     * 让用户可以先把比例/张数/分辨率/模型调好；生成按钮此时保持禁用。
+                                     */
+                                    <div className="flex flex-col divide-y divide-border">
+                                        <StudioSection index="01" title={t(STUDIO_MODE_LABEL_KEY[mode])}>
+                                            <p className="rounded-lg border border-dashed border-border bg-muted/30 px-3 py-6 text-center text-xs leading-5 text-muted-foreground">{t("studio.mode.pending")}</p>
+                                        </StudioSection>
+                                        <StudioSection index="02" title={t("studio.settings.outputTitle")}>
+                                            <OutputSettings config={config} onModelChange={setModel} />
+                                        </StudioSection>
                                     </div>
-                                </div>
+                                )}
                             </div>
 
                             <div className="shrink-0 border-t border-border bg-card p-2.5">
@@ -306,7 +354,7 @@ export default function EcomStudioPage() {
                                         icon={generating ? <Spin size="small" /> : <Sparkles className="size-3.5" />}
                                         onClick={() => void handleGenerate()}
                                     >
-                                        {generating ? t("studio.generate.running") : t("studio.generate.action")}
+                                        {generating ? t("studio.generate.running") : isProduct ? t("studio.generate.action") : t("studio.generate.actionImage")}
                                     </Button>
                                     {generating ? (
                                         <Tooltip title={t("studio.generate.cancel")}>
@@ -318,7 +366,8 @@ export default function EcomStudioPage() {
                                 <p className="mt-1.5 truncate text-xs tabular-nums text-muted-foreground" title={recapTitle}>
                                     {recap}
                                     {extraText ? ` · ${t("studio.generate.extraIncluded")}` : ""}
-                                    {!productImage ? ` · ${t("studio.generate.pickProduct")}` : ""}
+                                    {isProduct && !productImage ? ` · ${t("studio.generate.pickProduct")}` : ""}
+                                    {!isProduct ? ` · ${t("studio.mode.pendingShort")}` : ""}
                                 </p>
 
                                 {generateError ? (

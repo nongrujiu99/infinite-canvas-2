@@ -19,6 +19,9 @@ export type StudioReference = {
     error?: string;
 };
 
+/** 出图方式。三种模式共用一块结果墙，卡片靠它区分来源。 */
+export type StudioMode = "product" | "text" | "edit";
+
 /** 一次生成产出的单张图，prompt 快照保证后续改风格不影响历史。 */
 export type StudioResult = {
     id: string;
@@ -31,11 +34,22 @@ export type StudioResult = {
     prompt: string;
     /** 生成时手写补充的原文快照，留空表示这次没写。 */
     extraPrompt?: string;
-    styleId: string;
-    styleName: string;
+    /**
+     * 这张图是哪种方式出的。
+     * 卡片标题、文件名、素材标签都按它取，不再假设一定是电商产品图。
+     */
+    mode: StudioMode;
+    /**
+     * 卡片标题，生成时就定死：
+     * 产品图用配方名，文生图用提示词首句，图生图用「图生图 · N 张输入」。
+     * 用 label 而不是继续读 styleName，是因为后两种模式根本没有配方。
+     */
+    label: string;
+    /** 仅产品图有；文生图/图生图没有配方与机位。 */
+    styleId?: string;
     ratio: string;
     requestSize: string;
-    anglePolicy: EcomAnglePolicy;
+    anglePolicy?: EcomAnglePolicy;
     createdAt: string;
 };
 
@@ -62,6 +76,9 @@ type EcomStudioStore = {
      */
     styleId?: string;
     paletteIndex: number;
+
+    /** 当前出图方式。属偏好，持久化：刷新后回到上次用的模式。 */
+    mode: StudioMode;
 
     anglePolicy: EcomAnglePolicy;
     targetAngle?: EcomAngleId;
@@ -119,6 +136,7 @@ type EcomStudioStore = {
 
     selectStyle: (id: string) => void;
     setPaletteIndex: (index: number) => void;
+    setMode: (mode: StudioMode) => void;
     setAnglePolicy: (policy: EcomAnglePolicy) => void;
     setTargetAngle: (angle?: EcomAngleId) => void;
 
@@ -158,6 +176,7 @@ const PREFERENCE_DEFAULTS = {
     /** -1 表示按产品机身明暗自动挑反差最大的一套。 */
     paletteIndex: -1,
     styleId: ECOM_DEFAULT_STYLE_ID,
+    mode: "product" as StudioMode,
     anglePolicy: "keep" as EcomAnglePolicy,
     ratio: "1:1",
     scale: "2k",
@@ -247,6 +266,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
 
             selectStyle: (id) => set({ styleId: id, paletteIndex: -1 }),
             setPaletteIndex: (index) => set({ paletteIndex: index }),
+            setMode: (mode) => set({ mode }),
             setAnglePolicy: (policy) =>
                 set((state) => ({
                     anglePolicy: policy,
@@ -350,6 +370,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             partialize: (state) => ({
                 styleId: state.styleId,
                 paletteIndex: state.paletteIndex,
+                mode: state.mode,
                 anglePolicy: state.anglePolicy,
                 ratio: state.ratio,
                 scale: state.scale,
@@ -373,15 +394,29 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
              * 下次再有人读存档会以为「用户还选着某个平台」。顺带补一个默认配方：
              * 旧存档在新版本里没有配方就出不了图。
              * 只动这三项与 styleId，不动自建配方本体，也不动已生成的结果。
+             *
+             * v4：结果模型泛化。老结果补 mode: "product" 与 label（取原来的 styleName），
+             * 卡片从此不再依赖 styleName 一定存在；偏好里补上 mode，刷新回到上次用的模式。
              */
-            version: 3,
+            version: 4,
             migrate: (persisted, version) => {
-                const state = (persisted ?? {}) as Record<string, unknown>;
+                let state = (persisted ?? {}) as Record<string, unknown>;
                 if (version < 3) {
                     const { platformId: _platformId, sceneId: _sceneId, linkScene: _linkScene, ...rest } = state;
-                    return { ...rest, styleId: (rest.styleId as string | undefined) || ECOM_DEFAULT_STYLE_ID } as typeof state;
+                    state = { ...rest, styleId: (rest.styleId as string | undefined) || ECOM_DEFAULT_STYLE_ID };
                 }
-                return state;
+                if (version < 4) {
+                    const results = Array.isArray(state.results)
+                        ? (state.results as Record<string, unknown>[]).map((item) => ({
+                              ...item,
+                              mode: item.mode ?? "product",
+                              // 老结果只有 styleName；两者都没有时留空串，界面按空标题处理也不会崩
+                              label: item.label ?? item.styleName ?? "",
+                          }))
+                        : state.results;
+                    state = { ...state, mode: state.mode ?? "product", results };
+                }
+                return state as typeof state;
             },
         },
     ),

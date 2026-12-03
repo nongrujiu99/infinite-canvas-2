@@ -1357,6 +1357,14 @@ export default {
     },
     studio: {
         subtitle: "上传产品图，选一套视觉配方，自动生成可直接上架的电商图。",
+        mode: {
+            product: "产品图",
+            text: "文生图",
+            edit: "图生图",
+            pending: "这个模式的输入表单还没接入，先在这里调好输出参数。",
+            pendingShort: "表单待接入",
+            switchHint: "切换出图方式，三种模式共用同一面结果墙",
+        },
         noChannel: "还没有配置生图渠道",
         noChannelHint: "请先在右上角「配置」里填写 Base URL 和 API Key，否则识别和生成都无法运行。",
         noVisionChannel: "识别渠道未配置，已关闭自动识别",
@@ -1465,6 +1473,7 @@ export default {
         },
         settings: {
             title: "生成设置",
+            outputTitle: "输出参数",
             angle: "机位",
             keepAngle: "保持原角度",
             changeAngle: "换个角度",
@@ -1515,6 +1524,7 @@ export default {
         },
         generate: {
             action: "生成电商图",
+            actionImage: "生成图片",
             running: "生成中…",
             cancel: "取消",
             missingInput: "请先上传产品图并选择风格",
@@ -1535,6 +1545,9 @@ export default {
         result: {
             empty: "还没有生成结果",
             emptyHint: "上传产品图、选好风格后，点左下角「生成电商图」，结果会排在这里。",
+            emptyHintText: "在左侧写下提示词，点「生成图片」，结果会排在这里。",
+            emptyHintEdit: "上传 1–4 张底图并写下要求，结果会排在这里。",
+            tagProduct: "电商生图",
             working: "正在生成",
             workingMeta: "{{count}} 张 · {{seconds}} 秒",
             workingCell: "出图中",

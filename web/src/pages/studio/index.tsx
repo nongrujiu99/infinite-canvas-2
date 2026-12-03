@@ -17,13 +17,14 @@ import { cn } from "@/lib/utils";
 import { digestAngleOf } from "@/services/api/ecom";
 import { ECOM_ENDPOINT_LABEL, requestEcomImage, type EcomImageOutput } from "@/services/api/ecom-image";
 import { uploadImage } from "@/services/image-storage";
-import { digestsOf, useEcomStudioStore } from "@/stores/studio/use-ecom-studio-store";
+import { digestsOf, useEcomStudioStore, type StudioResult } from "@/stores/studio/use-ecom-studio-store";
 import { isModelChannelConfigured, modelOptionName, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
 import { ExtraPromptField } from "./components/extra-prompt-field";
 import { ModeRail, ModeSegment } from "./components/mode-rail";
 import { OutputSettings } from "./components/output-settings";
 import { ProductUploader } from "./components/product-uploader";
+import { PromptField } from "./components/prompt-field";
 import { ReferenceSlot } from "./components/reference-slot";
 import { ResultGrid } from "./components/result-grid";
 import { StudioSection } from "./components/section";
@@ -56,6 +57,7 @@ export default function EcomStudioPage() {
     const showRiser = useEcomStudioStore((state) => state.showRiser);
     const transparentBackground = useEcomStudioStore((state) => state.transparentBackground);
     const extraPrompt = useEcomStudioStore((state) => state.extraPrompt);
+    const promptDraft = useEcomStudioStore((state) => state.prompt);
     const model = useEcomStudioStore((state) => state.model);
     const generating = useEcomStudioStore((state) => state.generating);
     const generateError = useEcomStudioStore((state) => state.generateError);
@@ -84,8 +86,9 @@ export default function EcomStudioPage() {
     // 凭据挂在渠道上，不是顶层字段：按模型反查渠道才是准确判断
     const channelReady = isModelChannelConfigured(config, activeModel);
     const isProduct = mode === "product";
-    // 文生图/图生图的表单还没接上（T4/T5），先不放开生成；产品图沿用原来的三项就绪条件
-    const ready = isProduct && Boolean(productImage && style && channelReady);
+    const promptText = promptDraft.trim();
+    // 产品图看产品图 + 配方；文生图只要有提示词。图生图还要配输入图（T5），先不放开
+    const ready = isProduct ? Boolean(productImage && style && channelReady) : mode === "text" && Boolean(promptText && channelReady);
 
     const buildRequestConfig = useCallback((): AiConfig => {
         const rawSize = imageSizePresets[scale]?.[ratio] ?? imageSizePresets["2k"]["1:1"];
@@ -109,18 +112,21 @@ export default function EcomStudioPage() {
     );
 
     const handleGenerate = useCallback(async () => {
-        // 另外两种模式还没有各自的提示词与表单，按钮也一直禁用；这里再挡一次，避免将来漏掉分支时误发产品图请求
-        if (!isProduct) return;
-        if (!productImage || !style) {
+        // 产品图要产品图 + 配方，文生图只要提示词；图生图的表单还没接入，按钮一直禁用，这里再挡一次
+        const productSubject = isProduct && productImage && style ? { image: productImage, style } : null;
+        if (isProduct && !productSubject) {
             message.warning(t("studio.generate.missingInput"));
+            return;
+        }
+        if (!isProduct && mode !== "text") return;
+        if (!productSubject && !promptText) {
+            message.warning(t("studio.generate.missingPrompt"));
             return;
         }
         if (!channelReady) {
             message.warning(t("studio.generate.missingChannel"));
             return;
         }
-        const angleId = (anglePolicy === "change" ? targetAngle : undefined) ?? analysis?.angle ?? "three-quarter";
-        const palette = paletteIndex < 0 ? pickPaletteForProduct(style, analysis?.mainColor) : paletteOf(style, paletteIndex);
 
         const controller = new AbortController();
         abortRef.current = controller;
@@ -134,31 +140,42 @@ export default function EcomStudioPage() {
              * 模型要做的只剩「把白底换成场景」，位置与大小才真的咬得住。
              * 没动过构图、或合成失败（跨域 / 解码 / 画布不可用）时照旧提交原图，行为与以前一致。
              */
-            const composed = activeFraming ? await composeFramedProduct({ source: productImage.dataUrl, box: activeFraming, ratio, size: parsePixelSize(buildRequestConfig().size) }) : null;
+            const composed = productSubject && activeFraming ? await composeFramedProduct({ source: productSubject.image.dataUrl, box: activeFraming, ratio, size: parsePixelSize(buildRequestConfig().size) }) : null;
             const framingLocked = Boolean(composed);
 
-            const prompt = buildEcomPrompt({
-                analysis: analysis ?? { category: "other", subject: "the product" },
-                style,
-                angle: angleId,
-                palette,
-                digests,
-                anglePolicy,
-                withReferenceImage,
-                showRiser,
-                // 留空时与旧版提示词逐字一致，等于这个功能不存在
-                extraPrompt,
-                // 构图默认「自动 + 居中」，此时不产生 [Framing]，同样逐字一致
-                frameRatio: ratio,
-                subjectScale,
-                subjectAnchor,
-                subjectBox: composed ? activeFraming : subjectBox,
-                framingLocked,
-            });
+            /*
+             * 产品图走配方拼提示词；文生图把用户写的那段原样发出去，
+             * 不追加 [Product lock] / [Framing] 之类的电商段落——那些都以「有一张产品图」为前提。
+             */
+            const prompt = productSubject
+                ? buildEcomPrompt({
+                      analysis: analysis ?? { category: "other", subject: "the product" },
+                      style: productSubject.style,
+                      angle: (anglePolicy === "change" ? targetAngle : undefined) ?? analysis?.angle ?? "three-quarter",
+                      palette: paletteIndex < 0 ? pickPaletteForProduct(productSubject.style, analysis?.mainColor) : paletteOf(productSubject.style, paletteIndex),
+                      digests,
+                      anglePolicy,
+                      withReferenceImage,
+                      showRiser,
+                      // 留空时与旧版提示词逐字一致，等于这个功能不存在
+                      extraPrompt,
+                      // 构图默认「自动 + 居中」，此时不产生 [Framing]，同样逐字一致
+                      frameRatio: ratio,
+                      subjectScale,
+                      subjectAnchor,
+                      subjectBox: composed ? activeFraming : subjectBox,
+                      framingLocked,
+                  })
+                : promptText;
 
-            // 只有模型支持多图时才把参考图一起提交，否则只发产品图，任何 edit 模型都能用
-            const referenceImages: ReferenceImage[] = withReferenceImage ? references.filter((item) => item.status === "done").map((item) => item.image) : [];
-            const submit: ReferenceImage[] = [composed ? { ...productImage, dataUrl: composed.dataUrl } : productImage, ...referenceImages];
+            // 只有模型支持多图时才把参考图一起提交，否则只发产品图，任何 edit 模型都能用；文生图不带任何输入图
+            const referenceImages: ReferenceImage[] = productSubject && withReferenceImage ? references.filter((item) => item.status === "done").map((item) => item.image) : [];
+            const submit: ReferenceImage[] = productSubject ? [composed ? { ...productSubject.image, dataUrl: composed.dataUrl } : productSubject.image, ...referenceImages] : [];
+
+            // 结果卡片的身份信息：产品图记配方与机位，文生图只记提示词首句
+            const snapshot: Pick<StudioResult, "mode" | "label" | "styleId" | "anglePolicy" | "extraPrompt"> = productSubject
+                ? { mode: "product", label: productSubject.style.name, styleId: productSubject.style.id, anglePolicy, extraPrompt: normalizeExtraPrompt(extraPrompt) || undefined }
+                : { mode: "text", label: promptLabel(promptText) };
 
             /*
              * 每出一张就落库，而不是等整批结束：
@@ -176,14 +193,9 @@ export default function EcomStudioPage() {
                         bytes: uploaded.bytes,
                         mimeType: uploaded.mimeType,
                         prompt,
-                        mode: "product",
-                        label: style.name,
-                        styleId: style.id,
+                        ...snapshot,
                         ratio,
                         requestSize: imageSizePresets[scale]?.[ratio] ?? "",
-                        anglePolicy,
-                        // 快照带上这句手写内容：事后看 prompt 时能分清哪段是自己写的
-                        extraPrompt: normalizeExtraPrompt(extraPrompt) || undefined,
                         createdAt: new Date().toISOString(),
                     },
                 ]);
@@ -218,8 +230,10 @@ export default function EcomStudioPage() {
         isProduct,
         markDelivered,
         message,
+        mode,
         paletteIndex,
         productImage,
+        promptText,
         ratio,
         references,
         scale,
@@ -331,9 +345,17 @@ export default function EcomStudioPage() {
                                      * 文生图/图生图：表单还没接上，先给出输入区占位 + 共用的输出参数，
                                      * 让用户可以先把比例/张数/分辨率/模型调好；生成按钮此时保持禁用。
                                      */
+                                    /*
+                                     * 文生图：提示词是唯一输入，先给一个够高的大框；
+                                     * 图生图还要配 1–4 张输入图（T5），只放输出参数的占位说明。
+                                     */
                                     <div className="flex flex-col divide-y divide-border">
                                         <StudioSection index="01" title={t(STUDIO_MODE_LABEL_KEY[mode])}>
-                                            <p className="rounded-lg border border-dashed border-border bg-muted/30 px-3 py-6 text-center text-xs leading-5 text-muted-foreground">{t("studio.mode.pending")}</p>
+                                            {mode === "text" ? (
+                                                <PromptField />
+                                            ) : (
+                                                <p className="rounded-lg border border-dashed border-border bg-muted/30 px-3 py-6 text-center text-xs leading-5 text-muted-foreground">{t("studio.mode.pending")}</p>
+                                            )}
                                         </StudioSection>
                                         <StudioSection index="02" title={t("studio.settings.outputTitle")}>
                                             <OutputSettings config={config} onModelChange={setModel} />
@@ -374,7 +396,7 @@ export default function EcomStudioPage() {
                                     {recap}
                                     {extraText ? ` · ${t("studio.generate.extraIncluded")}` : ""}
                                     {isProduct && !productImage ? ` · ${t("studio.generate.pickProduct")}` : ""}
-                                    {!isProduct ? ` · ${t("studio.mode.pendingShort")}` : ""}
+                                    {mode === "edit" ? ` · ${t("studio.mode.pendingShort")}` : ""}
                                 </p>
 
                                 {generateError ? (
@@ -402,4 +424,13 @@ export default function EcomStudioPage() {
             </div>
         </div>
     );
+}
+
+/**
+ * 文生图结果卡的标题：提示词通常是一整段，卡片只用开头足够区分的部分。
+ * 去掉换行与连续空格，避免标题被第一个换行截成半句；完整原文仍在结果的 prompt 里。
+ */
+function promptLabel(prompt: string) {
+    const flat = prompt.replace(/\s+/g, " ").trim();
+    return flat.length > 28 ? `${flat.slice(0, 28)}…` : flat;
 }

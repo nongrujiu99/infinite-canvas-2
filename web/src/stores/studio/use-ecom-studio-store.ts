@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { findEcomAngle, type EcomAngleId, type EcomCategoryId } from "@/constant/ecom/categories";
 import { ECOM_DEFAULT_STYLE_ID } from "@/constant/ecom/styles";
+import { STUDIO_PROMPT_MAX } from "@/constant/studio/prompt";
 import { boxFromScale } from "@/lib/ecom/framing";
 import { ECOM_EXTRA_PROMPT_MAX } from "@/lib/ecom/prompt-builder";
 import { localForageStorage } from "@/lib/localforage-storage";
@@ -112,6 +113,13 @@ type EcomStudioStore = {
      * 默认关，未开时请求里不带 background 字段，与加这个开关之前逐字一致。
      */
     transparentBackground: boolean;
+    /**
+     * 文生图/图生图的提示词草稿。
+     *
+     * 与产品图模式的 `extraPrompt` 不是一回事：那段只补场景层，这里的文字就是完整提示词。
+     * 跟着偏好一起存盘，刷新或切回产品图再切回来都还在；产品图模式不读也不发它。
+     */
+    prompt: string;
     model: string;
     /** 识别（看图拆解）用的多模态模型，空表示按 text 能力自动取。 */
     visionModel: string;
@@ -163,6 +171,7 @@ type EcomStudioStore = {
     setWithReferenceImage: (value: boolean) => void;
     setShowRiser: (value: boolean) => void;
     setTransparentBackground: (value: boolean) => void;
+    setPrompt: (text: string) => void;
     setModel: (model: string) => void;
     setVisionModel: (model: string) => void;
 
@@ -197,6 +206,7 @@ const PREFERENCE_DEFAULTS = {
     withReferenceImage: false,
     showRiser: false,
     transparentBackground: false,
+    prompt: "",
     model: "",
     visionModel: "",
 };
@@ -319,6 +329,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             setWithReferenceImage: (value) => set({ withReferenceImage: value }),
             setShowRiser: (value) => set({ showRiser: value }),
             setTransparentBackground: (value) => set({ transparentBackground: value }),
+            setPrompt: (text) => set({ prompt: text.slice(0, STUDIO_PROMPT_MAX) }),
             setModel: (model) => set({ model }),
             setVisionModel: (visionModel) => set({ visionModel }),
 
@@ -355,6 +366,8 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                     generateError: undefined,
                     generateNotice: undefined,
                     targetAngle: undefined,
+                    // 提示词属于本次内容，换一单就清空；输出参数与配方偏好保留
+                    prompt: "",
                     // 风格与截面偏好保留，换产品时不用重选
                     anglePolicy: get().anglePolicy,
                     styleId: get().styleId,
@@ -392,6 +405,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                 withReferenceImage: state.withReferenceImage,
                 showRiser: state.showRiser,
                 transparentBackground: state.transparentBackground,
+                prompt: state.prompt,
                 model: state.model,
                 visionModel: state.visionModel,
                 results: state.results.map((item) => ({ ...item, dataUrl: "" })),

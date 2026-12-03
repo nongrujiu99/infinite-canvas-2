@@ -127,14 +127,17 @@ export function OutputModelField({
 }
 
 /**
- * 通用输出参数：比例 / 张数 / 分辨率 / 透明 / 模型，五个字段一行排开。
+ * 通用输出参数：比例 / 张数 / 分辨率 / 模型，四个字段一行排开。
  *
- * 排法与画布的节点设置一致——参数一条横带读完，不把模型单独放到第二行；
- * 透明背景也放在这一带的最右段（画布同样把它放在参数行末尾），而不是另起一行。
+ * 排法与画布的节点设置一致——参数一条横带读完，不把模型单独放到第二行。
  * 三个数值字段按内容给宽（4.25 / 3.5 / 3.5rem）：里面只有「21:9」「2K」这种两三个字的档位，
- * 再宽只是空着。剩下的全给模型（约 224px），够放「图标 + 型号 + 渠道后缀」；
+ * 再宽只是空着。剩下的全给模型（约 290px），够放「图标 + 型号 + 渠道后缀」；
  * 按 fr 均分会把模型压到 180px 以下，型号变成 gpt-imag…，等于把「用哪个模型」藏起来。
- * 窄屏（< sm）五列挤不下：四个短字段排一行，模型换到下一行占满整宽。
+ *
+ * 透明背景放在模型框正上方的标签行右端：开关只占 16px，正好与 12px 的标签同高，
+ * 既没有为它单开一列（那会把模型压窄），又在视觉上和三个输出参数排在同一带；
+ * 标签行右侧本来就在「模型」二字的对立面，天然右对齐。
+ * 窄屏（< sm）四列挤不下：三个短字段排一行，模型换到下一行占满整宽。
  */
 export function OutputSettings({ config, onModelChange }: { config: AiConfig; onModelChange: (model: string) => void }) {
     const { t } = useTranslation();
@@ -144,19 +147,20 @@ export function OutputSettings({ config, onModelChange }: { config: AiConfig; on
     const activeModel = model || config.model || config.imageModel;
 
     return (
-        <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-[4.5rem_3.5rem_4.5rem_auto_minmax(0,1fr)]">
+        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-[4.5rem_3.5rem_4.5rem_minmax(0,1fr)]">
             <SizeFields config={config} />
-            {/* 透明背景：与画布同一个开关语义，标签列放不下四个字，全文进悬停提示 */}
-            <div className="min-w-0 pr-1">
-                <Tooltip title={t("studio.settings.transparentHint")} mouseEnterDelay={0.4}>
-                    <span className={`${FIELD_LABEL} cursor-help`}>{t("studio.settings.transparent")}</span>
-                </Tooltip>
-                <span className="flex h-6 items-center">
-                    <Switch size="small" checked={transparentBackground} onChange={setTransparentBackground} />
-                </span>
-            </div>
-            <div className="col-span-4 min-w-0 sm:col-span-1">
-                <span className={FIELD_LABEL}>{t("studio.settings.model")}</span>
+            <div className="col-span-3 min-w-0 sm:col-span-1">
+                {/* 行高钉死 16px：开关与旁边的标签同高，整行的基线才和比例/张数/分辨率齐平（否则模型框会被顶低 4px） */}
+                <div className="mb-1 flex h-4 items-center justify-between gap-2">
+                    <span className={[FIELD_LABEL, "mb-0 leading-4"].join(" ")}>{t("studio.settings.model")}</span>
+                    {/* 透明背景：与画布同一个开关语义；四个字塞不进标签行，全文进悬停提示 */}
+                    <Tooltip title={t("studio.settings.transparentHint")} mouseEnterDelay={0.4}>
+                        <span className="flex h-4 shrink-0 cursor-help items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+                            {t("studio.settings.transparent")}
+                            <Switch size="small" checked={transparentBackground} onChange={setTransparentBackground} />
+                        </span>
+                    </Tooltip>
+                </div>
                 <ModelPicker config={config} value={activeModel} onChange={onModelChange} capability="image" fullWidth className={ROW_PICKER} />
             </div>
         </div>

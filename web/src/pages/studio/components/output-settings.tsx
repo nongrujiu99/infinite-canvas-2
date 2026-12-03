@@ -12,16 +12,13 @@ export const FIELD_LABEL = "mb-1 block text-xs font-medium tracking-wide text-mu
 export const PICKER = "h-7 w-full rounded-lg bg-transparent px-1.5 text-xs";
 
 /**
- * 比例 / 张数 / 分辨率。
+ * 比例 / 张数 / 分辨率三个字段本体，不带外层网格。
  *
- * 三项并排一行：分辨率原来独占整行，但它的值（2K）只有两个字，占一行 48px
- * 只为放下一串像素数字不值。触发框只显示档位，像素留给下拉项与悬浮提示，
- * 三列各约 80px 也放得下 1:1 与 2K。
- *
- * 单独拆出来，是因为文生图/图生图没有机位与构图，只要这三项 + 模型；
- * 产品图模式则把它们插在机位与构图之间，顺序与拆分前逐字一致。
+ * 之所以拆成「片段」而不是带网格的组件，是因为两处用法列数不同：
+ * 产品图模式是 3 列一行（模型在下面单独一块），文生图/图生图要按画布的做法
+ * 四个字段一路排开，模型就是第四格。片段让两种列数共用同一份字段实现。
  */
-export function OutputSizeFields({ config }: { config: AiConfig }) {
+function SizeFields({ config }: { config: AiConfig }) {
     const { t } = useTranslation();
 
     const ratio = useEcomStudioStore((state) => state.ratio);
@@ -55,14 +52,15 @@ export function OutputSizeFields({ config }: { config: AiConfig }) {
     }, [activeModel, config.apiFormat, ratio, scale]);
 
     return (
-        <div className="grid grid-cols-3 gap-1.5">
+        <>
             <label className="min-w-0">
                 <span className={FIELD_LABEL}>{t("studio.settings.ratio")}</span>
                 <Select size="small" className="w-full" value={ratio} onChange={setRatio} options={ratioOptions} />
             </label>
             <label className="min-w-0">
                 <span className={FIELD_LABEL}>{t("studio.settings.count")}</span>
-                <InputNumber size="small" className="w-full" min={1} max={4} value={count} onChange={(value) => setCount(Number(value) || 1)} />
+                {/* antd InputNumber 自带 90px 宽度，不加 ! 会被它压回 90px 并挤到「分辨率」上 */}
+                <InputNumber size="small" className="!w-full" min={1} max={4} value={count} onChange={(value) => setCount(Number(value) || 1)} />
             </label>
             <label className="min-w-0">
                 <span className={FIELD_LABEL}>{t("studio.settings.resolution")}</span>
@@ -70,6 +68,20 @@ export function OutputSizeFields({ config }: { config: AiConfig }) {
                     <Select size="small" className="w-full" value={scale} onChange={setScale} options={scaleOptions} popupMatchSelectWidth={false} optionLabelProp="short" />
                 </Tooltip>
             </label>
+        </>
+    );
+}
+
+/**
+ * 比例 / 张数 / 分辨率，三列一行。
+ *
+ * 单独拆出来，是因为产品图模式把它们插在机位与构图之间，顺序与拆分前逐字一致，
+ * 模型仍由 StudioSettings 在下面单独给一块（那里标签行还要放「高级」）。
+ */
+export function OutputSizeFields({ config }: { config: AiConfig }) {
+    return (
+        <div className="grid grid-cols-3 gap-1.5">
+            <SizeFields config={config} />
         </div>
     );
 }
@@ -105,15 +117,28 @@ export function OutputModelField({
     );
 }
 
-/** 通用输出参数：比例 / 张数 / 分辨率 + 模型。文生图与图生图的右侧就用这一块。 */
+/**
+ * 通用输出参数：比例 / 张数 / 分辨率 / 模型，四个字段一行排开。
+ *
+ * 排法与画布的节点设置一致——参数一条横带读完，不把模型单独放到第二行。
+ * 列宽按内容给：三个数值字段只要放得下「21:9」「2K」这一两个词，固定 72/56/72px，
+ * 剩下的全给模型（约 260px），够放「图标 + 型号 + 渠道后缀」。按 fr 均分会把模型
+ * 压到 180px 以下，型号直接变成 gpt-imag…，等于把「现在用哪个模型」藏起来。
+ * 窄屏（< sm）四个挤不进一行：三个数值字段仍排一行，模型换到下一行占满整宽，
+ * 而不是把型号压成 gpt-im…。
+ */
 export function OutputSettings({ config, onModelChange }: { config: AiConfig; onModelChange: (model: string) => void }) {
+    const { t } = useTranslation();
     const model = useEcomStudioStore((state) => state.model);
     const activeModel = model || config.model || config.imageModel;
 
     return (
-        <div className="space-y-2.5">
-            <OutputSizeFields config={config} />
-            <OutputModelField config={config} value={activeModel} onChange={onModelChange} />
+        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-[4.5rem_3.5rem_4.5rem_minmax(0,1fr)]">
+            <SizeFields config={config} />
+            <div className="col-span-3 min-w-0 sm:col-span-1">
+                <span className={FIELD_LABEL}>{t("studio.settings.model")}</span>
+                <ModelPicker config={config} value={activeModel} onChange={onModelChange} capability="image" fullWidth className={PICKER} />
+            </div>
         </div>
     );
 }

@@ -20,6 +20,7 @@ import { uploadImage } from "@/services/image-storage";
 import { digestsOf, useEcomStudioStore, type StudioResult } from "@/stores/studio/use-ecom-studio-store";
 import { isModelChannelConfigured, modelOptionName, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
+import { EditInputs } from "./components/edit-inputs";
 import { ExtraPromptField } from "./components/extra-prompt-field";
 import { ModeRail, ModeSegment } from "./components/mode-rail";
 import { OutputSettings } from "./components/output-settings";
@@ -58,6 +59,7 @@ export default function EcomStudioPage() {
     const transparentBackground = useEcomStudioStore((state) => state.transparentBackground);
     const extraPrompt = useEcomStudioStore((state) => state.extraPrompt);
     const promptDraft = useEcomStudioStore((state) => state.prompt);
+    const editInputs = useEcomStudioStore((state) => state.editInputs);
     const model = useEcomStudioStore((state) => state.model);
     const generating = useEcomStudioStore((state) => state.generating);
     const generateError = useEcomStudioStore((state) => state.generateError);
@@ -87,8 +89,12 @@ export default function EcomStudioPage() {
     const channelReady = isModelChannelConfigured(config, activeModel);
     const isProduct = mode === "product";
     const promptText = promptDraft.trim();
-    // 产品图看产品图 + 配方；文生图只要有提示词。图生图还要配输入图（T5），先不放开
-    const ready = isProduct ? Boolean(productImage && style && channelReady) : mode === "text" && Boolean(promptText && channelReady);
+    // 产品图看产品图 + 配方；文生图只要有提示词；图生图还要 1–4 张输入图
+    const ready = isProduct
+        ? Boolean(productImage && style && channelReady)
+        : mode === "edit"
+          ? Boolean(editInputs.length && promptText && channelReady)
+          : Boolean(promptText && channelReady);
 
     const buildRequestConfig = useCallback((): AiConfig => {
         const rawSize = imageSizePresets[scale]?.[ratio] ?? imageSizePresets["2k"]["1:1"];
@@ -112,13 +118,16 @@ export default function EcomStudioPage() {
     );
 
     const handleGenerate = useCallback(async () => {
-        // 产品图要产品图 + 配方，文生图只要提示词；图生图的表单还没接入，按钮一直禁用，这里再挡一次
+        // 产品图要产品图 + 配方，文生图只要提示词，图生图要输入图 + 提示词
         const productSubject = isProduct && productImage && style ? { image: productImage, style } : null;
         if (isProduct && !productSubject) {
             message.warning(t("studio.generate.missingInput"));
             return;
         }
-        if (!isProduct && mode !== "text") return;
+        if (mode === "edit" && !editInputs.length) {
+            message.warning(t("studio.generate.missingImages"));
+            return;
+        }
         if (!productSubject && !promptText) {
             message.warning(t("studio.generate.missingPrompt"));
             return;
@@ -168,14 +177,16 @@ export default function EcomStudioPage() {
                   })
                 : promptText;
 
-            // 只有模型支持多图时才把参考图一起提交，否则只发产品图，任何 edit 模型都能用；文生图不带任何输入图
+            // 只有模型支持多图时才把参考图一起提交，否则只发产品图，任何 edit 模型都能用；文生图不带图，图生图把输入图按顺序全发
             const referenceImages: ReferenceImage[] = productSubject && withReferenceImage ? references.filter((item) => item.status === "done").map((item) => item.image) : [];
-            const submit: ReferenceImage[] = productSubject ? [composed ? { ...productSubject.image, dataUrl: composed.dataUrl } : productSubject.image, ...referenceImages] : [];
+            const submit: ReferenceImage[] = productSubject ? [composed ? { ...productSubject.image, dataUrl: composed.dataUrl } : productSubject.image, ...referenceImages] : mode === "edit" ? editInputs : [];
 
-            // 结果卡片的身份信息：产品图记配方与机位，文生图只记提示词首句
+            // 结果卡片的身份信息：产品图记配方与机位，文生图记提示词首句，图生图记输入张数
             const snapshot: Pick<StudioResult, "mode" | "label" | "styleId" | "anglePolicy" | "extraPrompt"> = productSubject
                 ? { mode: "product", label: productSubject.style.name, styleId: productSubject.style.id, anglePolicy, extraPrompt: normalizeExtraPrompt(extraPrompt) || undefined }
-                : { mode: "text", label: promptLabel(promptText) };
+                : mode === "edit"
+                  ? { mode: "edit", label: t("studio.result.labelEdit", { count: editInputs.length }) }
+                  : { mode: "text", label: promptLabel(promptText) };
 
             /*
              * 每出一张就落库，而不是等整批结束：
@@ -227,6 +238,7 @@ export default function EcomStudioPage() {
         buildRequestConfig,
         channelReady,
         digests,
+        editInputs,
         isProduct,
         markDelivered,
         message,
@@ -346,15 +358,18 @@ export default function EcomStudioPage() {
                                      * 让用户可以先把比例/张数/分辨率/模型调好；生成按钮此时保持禁用。
                                      */
                                     /*
-                                     * 文生图：提示词是唯一输入，先给一个够高的大框；
-                                     * 图生图还要配 1–4 张输入图（T5），只放输出参数的占位说明。
+                                     * 文生图只有提示词；图生图先把输入图排好，再写改动要求。
+                                     * 两者共用同一段提示词草稿与输出参数。
                                      */
                                     <div className="flex flex-col divide-y divide-border">
                                         <StudioSection index="01" title={t(STUDIO_MODE_LABEL_KEY[mode])}>
-                                            {mode === "text" ? (
-                                                <PromptField />
+                                            {mode === "edit" ? (
+                                                <div className="space-y-2.5">
+                                                    <EditInputs />
+                                                    <PromptField variant="edit" />
+                                                </div>
                                             ) : (
-                                                <p className="rounded-lg border border-dashed border-border bg-muted/30 px-3 py-6 text-center text-xs leading-5 text-muted-foreground">{t("studio.mode.pending")}</p>
+                                                <PromptField />
                                             )}
                                         </StudioSection>
                                         <StudioSection index="02" title={t("studio.settings.outputTitle")}>
@@ -396,7 +411,6 @@ export default function EcomStudioPage() {
                                     {recap}
                                     {extraText ? ` · ${t("studio.generate.extraIncluded")}` : ""}
                                     {isProduct && !productImage ? ` · ${t("studio.generate.pickProduct")}` : ""}
-                                    {mode === "edit" ? ` · ${t("studio.mode.pendingShort")}` : ""}
                                 </p>
 
                                 {generateError ? (

@@ -15,17 +15,18 @@ import { useEcomStudioStore } from "@/stores/studio/use-ecom-studio-store";
  * 与产品图模式的「补充描述」分开：那段文字进的是 [Operator notes]，作用域只到场景层；
  * 这里的文字就是完整的提示词，不经过视觉配方，也不追加任何 [Product lock]。
  */
-export function PromptField() {
+export function PromptField({ variant = "text" }: { variant?: "text" | "edit" }) {
     const { t } = useTranslation();
     const prompt = useEcomStudioStore((state) => state.prompt);
     const setPrompt = useEcomStudioStore((state) => state.setPrompt);
+    const isEdit = variant === "edit";
 
     return (
         <div>
             <Input.TextArea
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
-                placeholder={t("studio.mode.promptPlaceholder")}
+                placeholder={t(isEdit ? "studio.mode.editPromptPlaceholder" : "studio.mode.promptPlaceholder")}
                 maxLength={STUDIO_PROMPT_MAX}
                 // 行高按 antd 的 22px 算，9 行约 206px：正好是原来那个占位框（68px）的三倍；
                 // 不设上限时贴长文会把控制区整条撑开
@@ -34,7 +35,7 @@ export function PromptField() {
             />
             {/* 字数自己画：antd 的 showCount 会绝对定位到边框外面，压住下面这行提示 */}
             <div className="mt-1.5 flex items-start justify-between gap-3">
-                <p className="text-xs leading-4 text-muted-foreground">{t("studio.mode.promptHint")}</p>
+                <p className="text-xs leading-4 text-muted-foreground">{t(isEdit ? "studio.mode.editPromptHint" : "studio.mode.promptHint")}</p>
                 <span className={cn("shrink-0 text-xs leading-4 tabular-nums", prompt.length > STUDIO_PROMPT_MAX * 0.9 ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground/60")}>
                     {prompt.length}/{STUDIO_PROMPT_MAX}
                 </span>

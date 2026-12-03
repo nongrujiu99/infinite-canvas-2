@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { findEcomAngle, type EcomAngleId, type EcomCategoryId } from "@/constant/ecom/categories";
 import { ECOM_DEFAULT_STYLE_ID } from "@/constant/ecom/styles";
+import { EDIT_INPUT_MAX } from "@/constant/studio/edit";
 import { STUDIO_PROMPT_MAX } from "@/constant/studio/prompt";
 import { boxFromScale } from "@/lib/ecom/framing";
 import { ECOM_EXTRA_PROMPT_MAX } from "@/lib/ecom/prompt-builder";
@@ -87,6 +88,15 @@ type EcomStudioStore = {
     references: StudioReference[];
 
     /**
+     * 图生图的输入图（1–4 张）。第一张当主体，后面的当风格 / 场景参考。
+     *
+     * 与 `references` 分开：那是产品图模式用来拆解场景的参考，
+     * 这里的图会原样随请求提交，位置和顺序都是用户自己排的。
+     * 和产品图、参考图一样只在本次会话有效：里面存的是 blob 地址，刷新即失效。
+     */
+    editInputs: ReferenceImage[];
+
+    /**
      * 操作者手写的补充描述（如「桌面放一台手机和平板做点缀」）。
      * 只作为场景/道具层的附加要求拼进 prompt，永远不覆盖产品锁与配色锁。
      */
@@ -161,6 +171,10 @@ type EcomStudioStore = {
     setReferenceDigest: (id: string, patch: Partial<Pick<StudioReference, "digest" | "status" | "error">>) => void;
     removeReference: (id: string) => void;
 
+    /** 图生图：追加一张输入图（超出 4 张的部分直接忽略）。 */
+    addEditInput: (image: ReferenceImage) => void;
+    removeEditInput: (id: string) => void;
+
     setRatio: (ratio: string) => void;
     setScale: (scale: string) => void;
     setCount: (count: number) => void;
@@ -217,6 +231,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             analysisStatus: "idle",
             categoryLocked: false,
             references: [],
+            editInputs: [],
             results: [],
             resultsReady: false,
             generating: false,
@@ -307,6 +322,9 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                 })),
             setReferenceDigest: (id, patch) => set((state) => ({ references: state.references.map((item) => (item.image.id === id ? { ...item, ...patch } : item)) })),
             removeReference: (id) => set((state) => ({ references: state.references.filter((item) => item.image.id !== id) })),
+            // 上限挡在 store 里：连续拖进多张时组件层的 remaining 可能算旧值，最终由这里兜住
+            addEditInput: (image) => set((state) => (state.editInputs.length >= EDIT_INPUT_MAX ? state : { editInputs: [...state.editInputs, image] })),
+            removeEditInput: (id) => set((state) => ({ editInputs: state.editInputs.filter((item) => item.id !== id) })),
 
             setRatio: (ratio) => set({ ratio }),
             setScale: (scale) => set({ scale }),
@@ -358,6 +376,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                     categoryLocked: false,
                     productColor: undefined,
                     references: [],
+                    editInputs: [],
                     results: [],
                     generating: false,
                     pendingCount: 0,

@@ -54,6 +54,7 @@ export default function EcomStudioPage() {
     const subjectBox = useEcomStudioStore((state) => state.subjectBox);
     const withReferenceImage = useEcomStudioStore((state) => state.withReferenceImage);
     const showRiser = useEcomStudioStore((state) => state.showRiser);
+    const transparentBackground = useEcomStudioStore((state) => state.transparentBackground);
     const extraPrompt = useEcomStudioStore((state) => state.extraPrompt);
     const model = useEcomStudioStore((state) => state.model);
     const generating = useEcomStudioStore((state) => state.generating);
@@ -89,8 +90,14 @@ export default function EcomStudioPage() {
     const buildRequestConfig = useCallback((): AiConfig => {
         const rawSize = imageSizePresets[scale]?.[ratio] ?? imageSizePresets["2k"]["1:1"];
         const requestSize = adaptMediaSizeToModel(rawSize, activeModel, config.apiFormat);
-        return { ...config, model: activeModel, size: requestSize, count: String(count), background: "" };
-    }, [activeModel, config, count, ratio, scale]);
+        /*
+         * 透明背景只随文生图/图生图发出：产品图模式的背景由视觉配方写死在提示词里，
+         * 再让接口去掉背景，等于让模型一边画布景一边抠掉它。产品图模式保持空值，
+         * 请求与加这个开关之前逐字一致。
+         */
+        const background = !isProduct && transparentBackground ? "transparent" : "";
+        return { ...config, model: activeModel, size: requestSize, count: String(count), background };
+    }, [activeModel, config, count, isProduct, ratio, scale, transparentBackground]);
 
     /**
      * 用户动过构图才有值。默认「自动 + 居中」时为 null：
@@ -241,7 +248,7 @@ export default function EcomStudioPage() {
      */
     const recapParts = isProduct
         ? [style?.name ?? "", angleLabel ?? t("studio.settings.keepAngle"), ratio, scale.toUpperCase(), `×${count}`, framingLabel]
-        : [ratio, scale.toUpperCase(), `×${count}`];
+        : [ratio, scale.toUpperCase(), `×${count}`, transparentBackground ? t("studio.settings.transparentRecap") : ""];
     const recap = recapParts.filter(Boolean).join("  ·  ");
     // 补充描述只属于产品图模式；切到另外两种时不要把上一模式写的内容带进摘要
     const extraText = isProduct ? normalizeExtraPrompt(extraPrompt) : "";

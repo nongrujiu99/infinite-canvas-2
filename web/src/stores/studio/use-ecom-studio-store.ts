@@ -104,6 +104,14 @@ type EcomStudioStore = {
     withReferenceImage: boolean;
     /** 是否保留风格自带的展示台（亚克力垫块/石膏台）。默认关，产品直接落在场景表面上。 */
     showRiser: boolean;
+    /**
+     * 出图是否带透明背景。
+     *
+     * 只有文生图/图生图会真的发出去：产品图模式的背景由视觉配方决定，
+     * 再叠一个「透明」会把配方里的场景描述和请求参数互相打架。
+     * 默认关，未开时请求里不带 background 字段，与加这个开关之前逐字一致。
+     */
+    transparentBackground: boolean;
     model: string;
     /** 识别（看图拆解）用的多模态模型，空表示按 text 能力自动取。 */
     visionModel: string;
@@ -154,6 +162,7 @@ type EcomStudioStore = {
     setExtraPrompt: (text: string) => void;
     setWithReferenceImage: (value: boolean) => void;
     setShowRiser: (value: boolean) => void;
+    setTransparentBackground: (value: boolean) => void;
     setModel: (model: string) => void;
     setVisionModel: (model: string) => void;
 
@@ -187,6 +196,7 @@ const PREFERENCE_DEFAULTS = {
     subjectBox: null as EcomSubjectBox | null,
     withReferenceImage: false,
     showRiser: false,
+    transparentBackground: false,
     model: "",
     visionModel: "",
 };
@@ -308,6 +318,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             setExtraPrompt: (text) => set({ extraPrompt: text.slice(0, ECOM_EXTRA_PROMPT_MAX) }),
             setWithReferenceImage: (value) => set({ withReferenceImage: value }),
             setShowRiser: (value) => set({ showRiser: value }),
+            setTransparentBackground: (value) => set({ transparentBackground: value }),
             setModel: (model) => set({ model }),
             setVisionModel: (visionModel) => set({ visionModel }),
 
@@ -380,6 +391,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                 subjectBox: state.subjectBox,
                 withReferenceImage: state.withReferenceImage,
                 showRiser: state.showRiser,
+                transparentBackground: state.transparentBackground,
                 model: state.model,
                 visionModel: state.visionModel,
                 results: state.results.map((item) => ({ ...item, dataUrl: "" })),

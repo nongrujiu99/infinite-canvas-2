@@ -124,15 +124,28 @@ async function toChatMessages(options: AgentRunOptions): Promise<ResponseInputMe
     if (systemPrompt) messages.push({ role: "system", content: systemPrompt });
     for (const item of options.history) messages.push({ role: item.role, content: item.content });
     if (options.references?.length) {
-        const referenceParts: Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }> = [
-            { type: "text", text: "以下是我的参考图片（共 " + options.references.length + " 张），请直接观察图片内容：" },
-        ];
+        const loaded: Array<{ type: "image_url"; image_url: { url: string } }> = [];
         for (const image of options.references) {
-            // dataUrl 可能是 blob: 本地对象 URL，需先转成 base64 dataURL 才能真正传给模型
-            const dataUrl = await imageToDataUrl(image);
-            if (dataUrl) referenceParts.push({ type: "image_url", image_url: { url: dataUrl } });
+            try {
+                // dataUrl 可能是 blob: 本地对象 URL，需先转成 base64 dataURL 才能真正传给模型
+                const dataUrl = await imageToDataUrl(image, { signal: options.signal });
+                if (dataUrl) loaded.push({ type: "image_url", image_url: { url: dataUrl } });
+            } catch (error) {
+                // 取消（点停止）时按中断处理；其余情况（如原图已从本地删除）只跳过这一张，
+                // 不让单张失效图片把整轮对话打断、弹红色错误。
+                if (options.signal?.aborted) throw error;
+                options.onLog?.({ id: nanoid(), kind: "thinking", text: `跳过一张无法读取的参考图（${image.name || "未命名"}）`, at: new Date().toISOString() });
+            }
         }
-        messages.push({ role: "user", content: referenceParts });
+        if (loaded.length) {
+            messages.push({
+                role: "user",
+                content: [
+                    { type: "text", text: `以下是我的参考图片（共 ${loaded.length} 张），请直接观察图片内容：` },
+                    ...loaded,
+                ],
+            });
+        }
     }
     return messages;
 }

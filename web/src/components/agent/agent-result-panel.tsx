@@ -102,11 +102,13 @@ export function AgentResultPanel({ conversationId, generating }: {
         seenIds.current = visible.map((item) => item.id);
     }, [visible]);
 
-    // 右栏固定两列，按各图真实比例贪心分列
+    // 右栏固定两列，按各图真实比例贪心分列。
+    // 骨架卡排在末尾：生成中它占住「下一张图的位置」，出图后新图正好落进这一格，
+    // 骨架再挪到新的末尾——预览与成图同格，且已有图的位置不因出图而跳动。
     const buckets = useMemo(() => {
         const cells = [
-            ...Array.from({ length: pending }, (_, index) => ({ key: `pending-${index}`, kind: "pending" as const, aspect: 1 })),
             ...visible.map((item) => ({ key: item.id, kind: "result" as const, item, aspect: aspectOf(item) })),
+            ...Array.from({ length: pending }, (_, index) => ({ key: `pending-${index}`, kind: "pending" as const, aspect: 1 })),
         ];
         return distribute(cells, 2);
     }, [pending, visible]);

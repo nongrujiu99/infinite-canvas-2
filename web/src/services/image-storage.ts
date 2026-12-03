@@ -277,23 +277,19 @@ export async function setImageBlob(storageKey: string, blob: Blob) {
 }
 
 export async function imageToDataUrl(image: { url?: string; dataUrl?: string; storageKey?: string }, options?: ImageReadOptions) {
-    const url = image.dataUrl || (await resolveImageUrl(image.storageKey, image.url || ""));
+    // storageKey 是图片本体（IndexedDB blob）的稳定引用；dataUrl / url 多半是会话级 blob: 地址，
+    // 页面一刷新就作废，内存缓存里也可能残留被 revoke 的地址。传给模型前一律以原图 blob 为准，
+    // 直接读 blob 转 dataURL，不经过任何 blob: 地址，从根上消除「本地地址已失效」。
+    if (image.storageKey) {
+        const blob = await getImageBlob(image.storageKey);
+        if (blob) return normalizeDataUrlMime(await blobToDataUrl(blob));
+    }
+    const url = image.dataUrl || image.url || "";
     if (!url) return url;
     // 历史数据里可能存着 data:application/octet-stream;base64,…（Blob 的 type 丢失导致），
     // 这类 data URL 会被 Gemini 拒收，统一按文件头纠正成真实图片类型。
     if (url.startsWith("data:")) return normalizeDataUrlMime(url);
-    try {
-        return normalizeDataUrlMime(await blobToDataUrl(await fetchImageBlob(url, options)));
-    } catch (error) {
-        // 取消（用户点了停止）时不要再补一次取图。
-        if (options?.signal?.aborted) throw error;
-        // `.dataUrl` 常常是上一轮 `URL.createObjectURL` 出来的 blob 地址，页面一刷新就整体作废
-        // （Agent 的历史附件、历史结果图都是这种存法）。这时别急着报错，按 storageKey 从
-        // IndexedDB 里重新取一份原图、重新造一个地址再试一次——用户不需要知道 blob 会过期。
-        const recovered = image.storageKey ? await resolveImageUrl(image.storageKey, "") : "";
-        if (!recovered || recovered === url) throw error;
-        return normalizeDataUrlMime(await blobToDataUrl(await fetchImageBlob(recovered, options)));
-    }
+    return normalizeDataUrlMime(await blobToDataUrl(await fetchImageBlob(url, options)));
 }
 
 export async function deleteStoredImages(keys: Iterable<string>) {

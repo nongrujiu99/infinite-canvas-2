@@ -55,16 +55,25 @@ export default function AgentPage() {
     const [dragging, setDragging] = useState(false);
     const dragDepthRef = useRef(0);
     const [running, setRunning] = useState(false);
-    const [streamText, setStreamText] = useState("");
-    const [activeTool, setActiveTool] = useState<string>();
-    const [thinkLog, setThinkLog] = useState<AgentLogEntry[]>([]);
+    const [rawStreamText, setStreamText] = useState("");
+    const [rawActiveTool, setActiveTool] = useState<string>();
+    const [rawThinkLog, setThinkLog] = useState<AgentLogEntry[]>([]);
+    /** 当前这轮流式过程归属的会话：切换会话后过程状态不跟着显示，避免串台。 */
+    const [streamOwnerId, setStreamOwnerId] = useState<string>();
     const [thinkOpen, setThinkOpen] = useState(false);
     const [renamingId, setRenamingId] = useState<string>();
     const [renameValue, setRenameValue] = useState("");
     const [highlightId, setHighlightId] = useState<string>();
     const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
     const abortRef = useRef<AbortController | null>(null);
+    const runOwnerRef = useRef<string | undefined>(undefined);
     const scrollRef = useRef<HTMLDivElement | null>(null);
+
+    // 流式过程只归属发起请求的会话；运行中的全局标记也按会话派生，切会话后不显示别处的思考壳。
+    const streamText = streamOwnerId === activeId ? rawStreamText : "";
+    const activeTool = streamOwnerId === activeId ? rawActiveTool : undefined;
+    const thinkLog = streamOwnerId === activeId ? rawThinkLog : [];
+    const conversationRunning = running && streamOwnerId === activeId;
     const highlightTimerRef = useRef<number | undefined>(undefined);
     /** 「对话模型是生图模型」的提醒每条会话只弹一次，别每发一句都打扰。 */
     const imageModelHintRef = useRef(false);
@@ -140,6 +149,8 @@ export default function AgentPage() {
 
     // 删除会话：删光后自动新建一个空会话，保证工作台始终有可用的对话。
     const handleDeleteConversation = useCallback((id: string) => {
+        // 只中断属于该会话的在途请求：删别的会话时不应打断正在生成的那一轮。
+        if (runOwnerRef.current === id) abortRef.current?.abort();
         const remaining = conversations.filter((conversation) => conversation.id !== id);
         deleteConversation(id);
         if (!remaining.length) createConversation();
@@ -220,13 +231,16 @@ export default function AgentPage() {
             }
         }
 
-        // 历史附件 + 本轮新上传附件 + 最近一轮历史结果图，合并去重后做数量上限（避免参考图过多撑爆请求体）。
-        const references = [...historicalRefs, ...attachments, ...historicalResultRefs].filter(
+        // 本轮新上传附件 + 最近一轮结果图 + 历史附件，合并去重后做数量上限（避免参考图过多撑爆请求体）。
+        // 上限截断发生在末尾，因此当前轮相关的图必须排在前面，否则历史图一多就会把本轮图挤掉。
+        const references = [...attachments, ...historicalResultRefs, ...historicalRefs].filter(
             (img, index, arr) => arr.findIndex((x) => x.id === img.id) === index,
         ).slice(0, MAX_REFERENCE_IMAGES);
 
         const controller = new AbortController();
         abortRef.current = controller;
+        runOwnerRef.current = activeId;
+        setStreamOwnerId(activeId);
         setRunning(true);
         setStreamText("");
         setActiveTool(undefined);
@@ -254,6 +268,8 @@ export default function AgentPage() {
                 onLog: (entry) => setThinkLog((prev) => [...prev, entry]),
                 signal: controller.signal,
             });
+            // 会话被删除会触发 abort；即便底层返回了部分结果也不能回填到已删除的会话。
+            if (controller.signal.aborted) return;
 
             const assistantMessage: AgentMessage = {
                 id: `${Date.now()}-assistant`,
@@ -272,6 +288,7 @@ export default function AgentPage() {
             }
         } finally {
             abortRef.current = null;
+            runOwnerRef.current = undefined;
             setRunning(false);
             setStreamText("");
             setActiveTool(undefined);
@@ -412,7 +429,7 @@ export default function AgentPage() {
                             <p className="hidden truncate text-[12px] text-muted-foreground sm:block">{t("agent.subtitle")}</p>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
-                            {running ? (
+                            {conversationRunning ? (
                                 <span className={cn(
                                     "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium",
                                     activeTool ? "border-primary/50 text-primary" : "border-primary/30 text-primary",
@@ -576,7 +593,7 @@ export default function AgentPage() {
                                                         className="flex w-full items-center gap-1.5 px-3.5 py-2 text-[12px] text-muted-foreground transition hover:text-foreground"
                                                     >
                                                         {thinkOpen ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
-                                                        <span className="font-medium">{running ? t("agent.thinking") : t("agent.thinkSummary", { count: thinkLog.length })}</span>
+                                                        <span className="font-medium">{conversationRunning ? t("agent.thinking") : t("agent.thinkSummary", { count: thinkLog.length })}</span>
                                                     </button>
                                                     {thinkOpen ? (
                                                         <div className="max-h-56 space-y-1.5 overflow-y-auto border-t border-border/60 px-3.5 py-2.5 text-[12px] leading-[1.5] text-muted-foreground">
@@ -591,7 +608,7 @@ export default function AgentPage() {
                                                 </div>
                                             </div>
                                         ) : null}
-                                        {running ? (
+                                        {conversationRunning ? (
                                             <div className="flex justify-start">
                                                 <div className="max-w-[80%] overflow-hidden rounded-xl border border-primary/30 px-3.5 pt-3 pb-2 text-[13px] text-foreground">
                                                     <div className="mb-1.5 flex items-center gap-2 text-[11px] font-medium text-primary">

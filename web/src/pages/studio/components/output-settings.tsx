@@ -10,6 +10,15 @@ import type { AiConfig } from "@/stores/use-config-store";
 /** 字段标签与下拉的统一样式；生成设置与输出参数共用，避免两个文件各写一套。 */
 export const FIELD_LABEL = "mb-1 block text-xs font-medium tracking-wide text-muted-foreground";
 export const PICKER = "h-7 w-full rounded-lg bg-transparent px-1.5 text-xs";
+/**
+ * 与 antd 小号控件（Select / InputNumber）同一规格的模型选择器：
+ * 24px 高、3px 圆角、实心卡片底、无阴影。
+ *
+ * 模型选择器自带 `data-[size=default]:h-8`（32px），那是画布那套工具条的尺寸；
+ * 和 24px 的 antd 控件同排时它会高出一截，四个框顶不齐、底也顶不齐。
+ * 变体选择器的优先级高于普通工具类，所以这里必须带 `!`。
+ */
+const ROW_PICKER = "h-6! rounded-[3px]! bg-card! px-1.5 shadow-none! text-xs";
 
 /**
  * 比例 / 张数 / 分辨率三个字段本体，不带外层网格。
@@ -121,11 +130,10 @@ export function OutputModelField({
  * 通用输出参数：比例 / 张数 / 分辨率 / 模型，四个字段一行排开。
  *
  * 排法与画布的节点设置一致——参数一条横带读完，不把模型单独放到第二行。
- * 列宽按内容给：三个数值字段只要放得下「21:9」「2K」这一两个词，固定 72/56/72px，
- * 剩下的全给模型（约 260px），够放「图标 + 型号 + 渠道后缀」。按 fr 均分会把模型
- * 压到 180px 以下，型号直接变成 gpt-imag…，等于把「现在用哪个模型」藏起来。
- * 窄屏（< sm）四个挤不进一行：三个数值字段仍排一行，模型换到下一行占满整宽，
- * 而不是把型号压成 gpt-im…。
+ * 三个数值字段等宽（4.5rem）：里面只有「21:9」「2K」这种两三个字的档位，
+ * 再宽只是空着。剩下的全给模型（约 244px），够放「图标 + 型号 + 渠道后缀」；
+ * 按 fr 均分会把模型压到 180px 以下，型号变成 gpt-imag…，等于把「用哪个模型」藏起来。
+ * 窄屏（< sm）四列挤不下：三个数值字段仍排一行，模型换到下一行占满整宽。
  */
 export function OutputSettings({ config, onModelChange }: { config: AiConfig; onModelChange: (model: string) => void }) {
     const { t } = useTranslation();
@@ -133,11 +141,11 @@ export function OutputSettings({ config, onModelChange }: { config: AiConfig; on
     const activeModel = model || config.model || config.imageModel;
 
     return (
-        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-[4.5rem_3.5rem_4.5rem_minmax(0,1fr)]">
+        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-[4.5rem_4.5rem_4.5rem_minmax(0,1fr)]">
             <SizeFields config={config} />
             <div className="col-span-3 min-w-0 sm:col-span-1">
                 <span className={FIELD_LABEL}>{t("studio.settings.model")}</span>
-                <ModelPicker config={config} value={activeModel} onChange={onModelChange} capability="image" fullWidth className={PICKER} />
+                <ModelPicker config={config} value={activeModel} onChange={onModelChange} capability="image" fullWidth className={ROW_PICKER} />
             </div>
         </div>
     );

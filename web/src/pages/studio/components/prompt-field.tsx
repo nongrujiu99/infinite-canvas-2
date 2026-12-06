@@ -134,13 +134,14 @@ export function PromptField() {
                 candidates={candidates}
             />
             <div className="mt-1.5">
-                <p className="text-xs leading-4 text-muted-foreground">
-                    {t(withInputs ? "studio.mode.editPromptHint" : "studio.mode.promptHint")}
-                    {/* 有图才提 @：没有候选时敲 @ 什么都不会发生，提前说不存在的能力比不说更糟 */}
-                    {withInputs ? <span className="whitespace-nowrap text-muted-foreground/70"> · {t("studio.mode.mentionTip")}</span> : null}
-                </p>
-                {/* 按钮另起一行：提示本身就占两行，和按钮挤一行会把控制区压成三行小字 */}
-                <div className="mt-1 flex items-center justify-between gap-2">
+                {/* 只有带图时才说明「写改动」和 @ 引用：空态那句「原样发给模型」属解释性文案，去掉 */}
+                {withInputs ? (
+                    <p className="mb-1 text-xs leading-4 text-muted-foreground">
+                        {t("studio.mode.editPromptHint")}
+                        <span className="whitespace-nowrap text-muted-foreground/70"> · {t("studio.mode.mentionTip")}</span>
+                    </p>
+                ) : null}
+                <div className="flex items-center justify-between gap-2">
                     {/* 与画布同一个入口、同一套弹窗：模板只存在本地，取用不新建节点也不需要连线 */}
                     <button
                         type="button"

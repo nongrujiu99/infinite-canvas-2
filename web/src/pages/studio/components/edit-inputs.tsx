@@ -127,7 +127,8 @@ export function EditInputs() {
                 ) : null}
             </div>
 
-            <p className="mt-1.5 text-xs leading-4 text-muted-foreground">{t(inputs.length ? "studio.mode.editInputsHint" : "studio.mode.editInputsHintEmpty")}</p>
+            {/* 空槽位是正常起点（纯文生图），不写解释；加了图才提示顺序含义 */}
+            {inputs.length ? <p className="mt-1.5 text-xs leading-4 text-muted-foreground">{t("studio.mode.editInputsHint")}</p> : null}
         </div>
     );
 }

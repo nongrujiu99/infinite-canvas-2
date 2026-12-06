@@ -107,7 +107,12 @@ export const useAssetStore = create<AssetStore>()(
                     const { usePromptLibraryStore, persistentPromptStorageKeys } = await import("@/stores/use-prompt-library-store");
                     // 刷新后立刻删项目时提示词库可能还没 hydration 完，再从存储里取一份兜底
                     const promptKeys = await persistentPromptStorageKeys();
-                    const keep = [extra, useEcomStudioStore.getState().results, useAgentStore.getState().results, usePromptLibraryStore.getState().prompts];
+                    /*
+                     * 参考图也常直接复用结果图的 storageKey（「用作参考图」），只留 results 不够：
+                     * 结果被删掉之后，参考图还指着同一份 blob，漏掉它就会在清理时变成破图。
+                     */
+                    const studioState = useEcomStudioStore.getState();
+                    const keep = [extra, studioState.results, studioState.editInputs, useAgentStore.getState().results, usePromptLibraryStore.getState().prompts];
                     await cleanupUnusedImages({ assets: get().assets, projects: useCanvasStore.getState().projects, extra: keep }, promptKeys);
                     await cleanupUnusedMedia({ assets: get().assets, projects: useCanvasStore.getState().projects, extra: keep }, promptKeys);
                 }, 0);

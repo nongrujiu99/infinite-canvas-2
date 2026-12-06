@@ -1,10 +1,11 @@
 import { App, Image, Spin, Tooltip } from "antd";
 import { ImagePlus, Loader2, ScanText, X } from "lucide-react";
 import { nanoid } from "nanoid";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { EDIT_INPUT_MAX } from "@/constant/studio/edit";
+import { STUDIO_RESULT_DRAG_TYPE } from "@/constant/studio/drag";
 import { STUDIO_PROMPT_MAX } from "@/constant/studio/prompt";
 import { cn } from "@/lib/utils";
 import { reverseStudioPrompt } from "@/services/api/studio-prompt";
@@ -34,12 +35,20 @@ export function EditInputs() {
      * 和文件拖入的 `dragging` 分开：那个是外来文件，这个只在缩略图之间成立。
      */
     const [dragOrder, setDragOrder] = useState<{ from: number; over: number }>();
+    /**
+     * 结果图正悬在哪个槽位上（`"add"` 是末尾的添加格）。
+     *
+     * 只用来画落点高亮：结果图从右侧结果墙拖过来，不先亮一下用户不知道自己接没接住。
+     * 与 `dragOrder` 分开，因为它们是两种拖动——一个是换位，一个是新增。
+     */
+    const [resultTarget, setResultTarget] = useState<number | "add">();
     /** 正在反推的那张；有值就锁住其它反推，连点不会产生多次计费 */
     const [reversingId, setReversingId] = useState<string>();
     const reverseAbortRef = useRef<AbortController | null>(null);
 
     const inputs = useEcomStudioStore((state) => state.editInputs);
     const addEditInput = useEcomStudioStore((state) => state.addEditInput);
+    const addResultAsEditInput = useEcomStudioStore((state) => state.addResultAsEditInput);
     const moveEditInput = useEcomStudioStore((state) => state.moveEditInput);
     const removeEditInput = useEcomStudioStore((state) => state.removeEditInput);
     const prompt = useEcomStudioStore((state) => state.prompt);
@@ -141,6 +150,25 @@ export function EditInputs() {
         [addEditInput, message, remaining, t],
     );
 
+    /** 判断这次拖动是不是结果墙来的。`types` 在 dragover 阶段就能读，`getData` 要到 drop。 */
+    const isResultDrag = (event: ReactDragEvent) => event.dataTransfer.types.includes(STUDIO_RESULT_DRAG_TYPE);
+
+    /**
+     * 结果图收进参考图。拖动和结果卡上的按钮走同一条路，
+     * 提示按 store 返回的状态给：重复、已满都各说各的，不静默忽略。
+     */
+    const addResult = useCallback(
+        (resultId: string) => {
+            const status = addResultAsEditInput(resultId);
+            if (status === "added") message.success(t("studio.mode.referenceAdded"));
+            else if (status === "duplicate") message.info(t("studio.mode.referenceExists"));
+            else if (status === "full") message.warning(t("studio.mode.editFull", { max: EDIT_INPUT_MAX }));
+            else if (status === "expired") message.error(t("studio.result.imageMissing"));
+            // missing：那张结果刚好被删掉，没有可提示的对象
+        },
+        [addResultAsEditInput, message, t],
+    );
+
     /*
      * 粘贴挂在 document 上，而不是绑在槽位上：截完图最顺手的动作就是直接按粘贴，
      * 不该逼用户先找到那个空格子点一下。只在剪贴板真的含图片时接管，
@@ -217,13 +245,27 @@ export function EditInputs() {
                             event.dataTransfer.setData("text/plain", String(index));
                         }}
                         onDragOver={(event) => {
+                            // 结果墙拖来的图：接住并追加，不接管排序
+                            if (isResultDrag(event)) {
+                                event.preventDefault();
+                                event.dataTransfer.dropEffect = "copy";
+                                setResultTarget(index);
+                                return;
+                            }
                             // 只有内部发起的拖动才接管：外部文件拖到缩略图上时不拦，避免抢掉上传
                             if (!dragOrder) return;
                             event.preventDefault();
                             event.dataTransfer.dropEffect = "move";
                             setDragOrder((prev) => (prev && prev.over !== index ? { ...prev, over: index } : prev));
                         }}
+                        onDragLeave={() => setResultTarget((prev) => (prev === index ? undefined : prev))}
                         onDrop={(event) => {
+                            if (isResultDrag(event)) {
+                                event.preventDefault();
+                                setResultTarget(undefined);
+                                addResult(event.dataTransfer.getData(STUDIO_RESULT_DRAG_TYPE));
+                                return;
+                            }
                             if (!dragOrder) return;
                             event.preventDefault();
                             moveEditInput(dragOrder.from, index);
@@ -235,6 +277,7 @@ export function EditInputs() {
                             // 拖动中把原位置淡下去，落点用主题色描边，用户能看出「会插到这里」
                             dragOrder?.from === index ? "opacity-40" : undefined,
                             dragOrder && dragOrder.over === index && dragOrder.from !== index ? "ring-2 ring-primary ring-offset-1 ring-offset-background" : undefined,
+                            resultTarget === index ? "ring-2 ring-primary ring-offset-1 ring-offset-background" : undefined,
                         )}
                     >
                         {/* 光标表达「可拖」优先：放下时仍能点开大图，但按住拖更常用；
@@ -284,18 +327,31 @@ export function EditInputs() {
                         onClick={() => inputRef.current?.click()}
                         onDragOver={(event) => {
                             event.preventDefault();
+                            if (isResultDrag(event)) {
+                                event.dataTransfer.dropEffect = "copy";
+                                setResultTarget("add");
+                                return;
+                            }
                             setDragging(true);
                         }}
-                        onDragLeave={() => setDragging(false)}
+                        onDragLeave={() => {
+                            setDragging(false);
+                            setResultTarget((prev) => (prev === "add" ? undefined : prev));
+                        }}
                         onDrop={(event) => {
                             event.preventDefault();
                             setDragging(false);
+                            setResultTarget(undefined);
+                            if (isResultDrag(event)) {
+                                addResult(event.dataTransfer.getData(STUDIO_RESULT_DRAG_TYPE));
+                                return;
+                            }
                             void acceptFiles(event.dataTransfer.files);
                         }}
                         className={cn(
                             "flex items-center justify-center rounded-lg border border-dashed text-muted-foreground transition",
                             empty ? "col-span-4 h-[72px] flex-row gap-2" : "aspect-square flex-col gap-1",
-                            dragging ? "border-primary bg-primary/5 text-primary" : "border-border hover:border-primary/40 hover:bg-muted/40 hover:text-foreground",
+                            resultTarget === "add" ? "border-primary bg-primary/5 text-primary" : dragging ? "border-primary bg-primary/5 text-primary" : "border-border hover:border-primary/40 hover:bg-muted/40 hover:text-foreground",
                         )}
                     >
                         {uploading ? <Spin size="small" /> : <ImagePlus className="size-4" />}

@@ -1,9 +1,11 @@
 import { App, Button, Image, Tooltip } from "antd";
-import { BookmarkPlus, Download, FolderPlus, ImageOff, Images, Maximize2, Sparkles, Trash2 } from "lucide-react";
+import { BookmarkPlus, Download, FolderPlus, ImageOff, ImagePlus, Images, Maximize2, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { PromptTemplateDialog, type PromptTemplateDraft } from "@/components/prompts/prompt-template-dialog";
+import { STUDIO_RESULT_DRAG_TYPE } from "@/constant/studio/drag";
+import { EDIT_INPUT_MAX } from "@/constant/studio/edit";
 import { STUDIO_MODE_LABEL_KEY } from "@/constant/studio/modes";
 import { useConfirmDelete } from "@/hooks/use-confirm-delete";
 import { parseAspectRatio } from "@/lib/media-size";
@@ -211,7 +213,10 @@ export function ResultGrid() {
     const removeResult = useEcomStudioStore((state) => state.removeResult);
     const addAsset = useAssetStore((state) => state.addAsset);
     const addPromptTemplate = usePromptLibraryStore((state) => state.addPrompt);
+    const addResultAsEditInput = useEcomStudioStore((state) => state.addResultAsEditInput);
     const [templateOf, setTemplateOf] = useState<StudioResult | null>(null);
+    /** 正在被拖动的那张：淡下去，和「拖起来了」有对应的视觉反馈。 */
+    const [draggingId, setDraggingId] = useState<string>();
     const elapsed = useElapsedSeconds(generating);
     const { ref: gridRef, count: columnCount } = useColumnCount();
 
@@ -242,6 +247,20 @@ export function ResultGrid() {
             metadata: { prompt: item.prompt, extraPrompt: item.extraPrompt, mode: item.mode, label: item.label, styleId: item.styleId, ratio: item.ratio, anglePolicy: item.anglePolicy },
         });
         message.success(t("studio.result.savedToAssets"));
+    };
+
+    /**
+     * 把这张结果收作参考图。
+     *
+     * 和拖到左侧是同一件事、同一条 store 动作，只是路径不同：拖拽更顺手，
+     * 按钮解决「不知道能拖」以及触屏拖不动的问题。产品模式没有参考图槽位，所以不显示。
+     */
+    const useAsReference = (item: StudioResult) => {
+        const status = addResultAsEditInput(item.id);
+        if (status === "added") message.success(t("studio.mode.referenceAdded"));
+        else if (status === "duplicate") message.info(t("studio.mode.referenceExists"));
+        else if (status === "full") message.warning(t("studio.mode.editFull", { max: EDIT_INPUT_MAX }));
+        else if (status === "expired") message.error(t("studio.result.imageMissing"));
     };
 
     const download = (item: StudioResult) => {
@@ -379,10 +398,34 @@ export function ResultGrid() {
                                     )}
                                 >
                                     {/* 容器按真实比例撑开，图就不必裁；antd 的根节点也要给足 100%，否则只靠 img 撑不满 */}
-                                    <div className="relative bg-muted" style={{ aspectRatio: cell.aspect }}>
+                                    <div
+                                        className={cn("relative bg-muted", draggingId === cell.item.id && "opacity-40")}
+                                        style={{ aspectRatio: cell.aspect }}
+                                        /*
+                                         * 拖到左侧参考图。产品模式没有参考图槽位，干脆不给拖起点，
+                                         * 免得拖了一半发现哪都放不下。
+                                         */
+                                        draggable={mode !== "product"}
+                                        onDragStart={(event) => {
+                                            event.dataTransfer.effectAllowed = "copy";
+                                            event.dataTransfer.setData(STUDIO_RESULT_DRAG_TYPE, cell.item.id);
+                                            // Firefox 没有文本载荷就不会真正启动拖拽
+                                            event.dataTransfer.setData("text/plain", cell.item.label);
+                                            setDraggingId(cell.item.id);
+                                        }}
+                                        onDragEnd={() => setDraggingId(undefined)}
+                                    >
                                         <ResultImage item={cell.item} dimmed={generating} ready={resultsReady} />
                                         {/* 操作只在实际用到时出现，静止状态只留图，图墙才干净 */}
                                         <div className="absolute inset-x-0 bottom-0 flex justify-end gap-0.5 p-1 opacity-100 transition md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+                                            {/* 图生图的主线是「拿这张继续改」，所以排在第一个 */}
+                                            {mode !== "product" ? (
+                                                <Tooltip title={`${t("studio.result.useAsReference")} · ${t("studio.result.useAsReferenceHint")}`}>
+                                                    <button type="button" aria-label={t("studio.result.useAsReference")} className={ACTION} onClick={() => useAsReference(cell.item)}>
+                                                        <ImagePlus className="size-3.5" />
+                                                    </button>
+                                                </Tooltip>
+                                            ) : null}
                                             <Tooltip title={t("studio.result.saveToPrompt")}>
                                                 <button type="button" aria-label={t("studio.result.saveToPrompt")} className={ACTION} onClick={() => setTemplateOf(cell.item)}>
                                                     <BookmarkPlus className="size-3.5" />

@@ -1,3 +1,4 @@
+import { nanoid } from "nanoid";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -210,6 +211,14 @@ type EcomStudioStore = {
 
     /** 图生图：追加一张输入图（超出 4 张的部分直接忽略）。 */
     addEditInput: (image: ReferenceImage) => void;
+    /**
+     * 把某张生成结果收作参考图（拖动或点按钮）。
+     *
+     * 复用结果自己的 `storageKey`，不另存一份：同一张图在「结果」与「参考图」里指向
+     * 同一个 blob，省一次写盘，也不会出现两个 key 各自失效。返回状态而不是自己弹提示，
+     * 因为 store 里没有 i18n。
+     */
+    addResultAsEditInput: (resultId: string) => "added" | "duplicate" | "full" | "expired" | "missing";
     /** 拖动排序：把 from 位置搬到 to 位置，正文里的「图片N」跟着一起换位。 */
     moveEditInput: (from: number, to: number) => void;
     removeEditInput: (id: string) => void;
@@ -364,6 +373,23 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             removeReference: (id) => set((state) => ({ references: state.references.filter((item) => item.image.id !== id) })),
             // 上限挡在 store 里：连续拖进多张时组件层的 remaining 可能算旧值，最终由这里兜住
             addEditInput: (image) => set((state) => (state.editInputs.length >= EDIT_INPUT_MAX ? state : { editInputs: [...state.editInputs, image] })),
+            addResultAsEditInput: (resultId) => {
+                const state = get();
+                const item = state.results.find((result) => result.id === resultId);
+                if (!item) return "missing";
+                // 本地副本已丢（刷新后没还原出来）时别把空地址塞进槽位，那只会变成一张破图
+                if (!item.dataUrl) return "expired";
+                if (state.editInputs.length >= EDIT_INPUT_MAX) return "full";
+                /*
+                 * 同一张结果拖两次不该变成两张参考图。按 storageKey 判重而不是按结果 id：
+                 * 复制过、下载后再传回来的图没有同一个 id，但真正会吵架的是同一份 blob。
+                 */
+                if (item.storageKey && state.editInputs.some((input) => input.storageKey === item.storageKey)) return "duplicate";
+                set((current) => ({
+                    editInputs: [...current.editInputs, { id: nanoid(), name: item.label, type: item.mimeType, dataUrl: item.dataUrl, storageKey: item.storageKey }],
+                }));
+                return "added";
+            },
             moveEditInput: (from, to) =>
                 set((state) => {
                     const editInputs = moveItemTo(state.editInputs, from, to);

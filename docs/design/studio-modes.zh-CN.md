@@ -210,3 +210,16 @@ persist 升 v5：v4 先给老结果补 `mode: "product"` 与 `label`（取原配
 | 拖动排序 | 原生 HTML5 DnD（无新依赖），`dragOrder` 记起点与落点 | 与文件拖入的 `dragging` 分开：外来文件不接管 `dragover`。触屏不支持 HTML5 DnD，未做 pointer 方案 |
 
 **编号要跟着图走，不是跟着格子。** 删图是「编号塌陷」（`renumberImageReferenceLabels`，后面整体前移、指向被删那张的直接移除）；排序是「编号换位」（`remapImageReferenceLabels(order)`，`order[oldIndex] = newIndex`）。两者不能复用同一个函数：塌陷会丢编号，换位不能丢。映射按 `id` 反查新下标，不按数字平移，避免以后插入/删除时算错。正文里出现超出张数的编号（如只有 2 张却写了「图片4」）不参与重排，原样保留。
+
+## 七、结果图回填参考图（2026-12-07 补充）
+
+出完一张图想「拿它继续改」，原路径是下载再上传。补的是同一件事的两个入口：**拖过去**，或点卡片上的「用作参考图」。
+
+| 环节 | 实现 | 关键取舍 |
+| --- | --- | --- |
+| 拖起点 | 结果卡图片容器 `draggable`（产品模式不给） | 用自定义 MIME `application/x-studio-result` 带结果 id。参考图排序走的是 `text/plain` 下标，同一个通道会让两种拖动互相误判。`dragover` 阶段只能读 `types`，`getData` 要到 `drop` 才可读，所以「能不能接」与「接哪张」分两步判断 |
+| 落点 | 参考图的添加格与每个已有缩略图都接 | 只接添加格的话，满 4 张时就没有落点；只接缩略图的话，空态又太窄。落点用主题色描边提示，和排序落点同一套视觉 |
+| 入口按钮 | 操作行第一个位置，产品模式不渲染 | 拖动没有发现性，触屏也不支持 HTML5 DnD；按钮是兜底，也是唯一能在触屏上用的路径 |
+| 加入动作 | `useEcomStudioStore.addResultAsEditInput`，返回 `added / duplicate / full / expired / missing` | 提示交给组件：store 里没有 i18n。直接复用结果自己的 `storageKey`，不另存一份；按 `storageKey` 判重（同一张拖两次不该变两张） |
+
+**顺带修掉的保留集缺口**：参考图过去只靠 `editInputs` 里的 `storageKey` 活着，但 `useAssetStore.cleanupImages` 的保留集只有结果、对话结果与提示词库，没有 `editInputs`。丢一张素材或删一个项目就可能把参考图引用的 blob 当孤儿清掉。现在 `editInputs` 与 `results` 一起进保留集——复用同一份存储之后，这一点变成必须。

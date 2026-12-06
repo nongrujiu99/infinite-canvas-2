@@ -1384,6 +1384,7 @@ export default {
             optimizeEmpty: "先写一句想要的画面，再优化",
             optimizeNoChannel: "优化需要可用的文本模型：请先在「配置 → 渠道」里填好 Base URL 与 API Key",
             optimizeFailed: "提示词优化失败，已保留原文",
+            libraryTruncated: "这条提示词较长，已截到 {{max}} 字上限",
             switchHint: "切换出图入口，两个入口共用同一面结果墙",
             modelSwitched: "已切到支持改图的 {{model}}",
             noEditModel: "当前渠道里没有支持改图的模型：去掉参考图，或换一个能编辑图片的模型。",

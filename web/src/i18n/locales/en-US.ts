@@ -1401,6 +1401,7 @@ export default {
             optimizeEmpty: "Write a line about the image first",
             optimizeNoChannel: "Optimizing needs a usable text model — fill in Base URL and API Key under Settings → Channels",
             optimizeFailed: "Could not optimize the prompt; your text is unchanged",
+            libraryTruncated: "That saved prompt was longer than the {{max}}-character limit, so it was trimmed",
             switchHint: "Switch entry; both share the same result wall",
             modelSwitched: "Switched to {{model}}, which supports image edits",
             noEditModel: "No model in this channel supports image edits — remove the references or pick an edit-capable model.",

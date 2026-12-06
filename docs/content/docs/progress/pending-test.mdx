@@ -18,6 +18,8 @@ description: Implemented changes that still need manual verification
 
 | ☐ | Prompt library in a freeform prompt | Click “Prompt library” under the prompt box: it opens the same list the canvas config panel uses (thumbnail + title + two lines of prompt, search box, count on the right). Clicking one fills an empty box with that prompt, or appends it on a new line when text already exists, and the dialog closes. Deleting an entry hides it on both sides. An empty library shows the empty state; a search with no hits says so. Inserting a very long template (>2000 chars) trims to 2000 and shows “trimmed to the 2000-character limit” instead of silently dropping the tail. |  |
 
+| ☐ | Result caption: no “View prompt”, pixels shown, name truncated | Hover any result card: only four buttons remain (save as template / save to assets / download / delete) — the `{ }` one is gone, and clicking the image no longer opens “Prompt used for this run”. The caption reads “name · 1:1 · 1024×1024”: ratio and real pixel size sit on the same line and never wrap, even at the narrowest window; a long name shows an ellipsis with the full text on hover, while ratio and pixels stay fully visible. |  |
+
 ## v0.36.0 - 2026-12-06
 
 | Done | Check | How to click · what to see | Note |

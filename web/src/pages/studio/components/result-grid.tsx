@@ -1,5 +1,5 @@
-import { App, Button, Image, Modal, Tooltip } from "antd";
-import { BookmarkPlus, Braces, Download, FolderPlus, ImageOff, Images, Maximize2, Sparkles, Trash2 } from "lucide-react";
+import { App, Button, Image, Tooltip } from "antd";
+import { BookmarkPlus, Download, FolderPlus, ImageOff, Images, Maximize2, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -211,7 +211,6 @@ export function ResultGrid() {
     const removeResult = useEcomStudioStore((state) => state.removeResult);
     const addAsset = useAssetStore((state) => state.addAsset);
     const addPromptTemplate = usePromptLibraryStore((state) => state.addPrompt);
-    const [promptOf, setPromptOf] = useState<StudioResult | null>(null);
     const [templateOf, setTemplateOf] = useState<StudioResult | null>(null);
     const elapsed = useElapsedSeconds(generating);
     const { ref: gridRef, count: columnCount } = useColumnCount();
@@ -384,11 +383,6 @@ export function ResultGrid() {
                                         <ResultImage item={cell.item} dimmed={generating} ready={resultsReady} />
                                         {/* 操作只在实际用到时出现，静止状态只留图，图墙才干净 */}
                                         <div className="absolute inset-x-0 bottom-0 flex justify-end gap-0.5 p-1 opacity-100 transition md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
-                                            <Tooltip title={t("studio.result.viewPrompt")}>
-                                                <button type="button" aria-label={t("studio.result.viewPrompt")} className={ACTION} onClick={() => setPromptOf(cell.item)}>
-                                                    <Braces className="size-3.5" />
-                                                </button>
-                                            </Tooltip>
                                             <Tooltip title={t("studio.result.saveToPrompt")}>
                                                 <button type="button" aria-label={t("studio.result.saveToPrompt")} className={ACTION} onClick={() => setTemplateOf(cell.item)}>
                                                     <BookmarkPlus className="size-3.5" />
@@ -411,10 +405,22 @@ export function ResultGrid() {
                                             </Tooltip>
                                         </div>
                                     </div>
-                                    <figcaption className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground">
-                                        <span className="min-w-0 truncate">{cell.item.label}</span>
-                                        <span className="opacity-40">·</span>
-                                        <span className="shrink-0 tabular-nums">{cell.item.ratio}</span>
+                                    <figcaption className="flex flex-nowrap items-center gap-1 px-2 py-1 text-xs text-muted-foreground">
+                                        {/* 名称是唯一可伸缩的一段：限宽 + 省略号，长配方名不会把比例和尺寸挤出卡片 */}
+                                        <span className="min-w-0 max-w-[60%] truncate" title={cell.item.label}>
+                                            {cell.item.label}
+                                        </span>
+                                        <span className="shrink-0 opacity-40">·</span>
+                                        {/* 比例与真实像素合成一个不可断的组，窄卡里也不会被折成两行 */}
+                                        <span className="shrink-0 tabular-nums whitespace-nowrap">
+                                            {cell.item.ratio}
+                                            {cell.item.width > 0 && cell.item.height > 0 ? (
+                                                <span className="opacity-70">
+                                                    <span className="mx-1 opacity-60">·</span>
+                                                    {cell.item.width}×{cell.item.height}
+                                                </span>
+                                            ) : null}
+                                        </span>
                                     </figcaption>
                                 </figure>
                             ),
@@ -427,35 +433,6 @@ export function ResultGrid() {
             {generating ? (
                 <p className="px-0.5 text-xs leading-5 text-muted-foreground">{elapsed >= 45 ? t("studio.result.workingSlow") : t("studio.result.workingHint")}</p>
             ) : null}
-
-            <Modal
-                open={Boolean(promptOf)}
-                title={t("studio.result.promptTitle")}
-                onCancel={() => setPromptOf(null)}
-                width={720}
-                // 看到这段 prompt 觉得值得留着复用时，就地存成模板，不必退出去再点一次卡片
-                footer={
-                    <Button
-                        icon={<BookmarkPlus className="size-3.5" />}
-                        onClick={() => {
-                            const item = promptOf;
-                            setPromptOf(null);
-                            if (item) setTemplateOf(item);
-                        }}
-                    >
-                        {t("studio.result.saveToPrompt")}
-                    </Button>
-                }
-            >
-                {/* 手写补充单独标出来：看 prompt 时能分清哪几行是自己写的，复现时不用通篇找 */}
-                {promptOf?.extraPrompt ? (
-                    <p className="mb-2 rounded-lg bg-primary/8 px-2.5 py-1.5 text-xs leading-5 text-foreground/85">
-                        <span className="mr-1.5 text-xs text-muted-foreground">{t("studio.style.extra")}</span>
-                        {promptOf.extraPrompt}
-                    </p>
-                ) : null}
-                <pre className="max-h-[60vh] overflow-auto rounded-lg bg-muted/50 p-3 text-xs leading-5 whitespace-pre-wrap text-foreground/85">{promptOf?.prompt}</pre>
-            </Modal>
 
             {/* 和画布图片节点共用同一个弹窗：缩略图、分类、标签这些行为不必再写一遍 */}
             <PromptTemplateDialog

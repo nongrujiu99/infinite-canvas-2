@@ -18,8 +18,15 @@ import { runImageRequest, requestEdit, requestGeneration } from "./image";
  */
 
 const IMAGE_TIMEOUT_MS = 10 * 60_000;
-/** v2：缓存键改成「接口格式 + 域名 + 模型」，同名模型在不同渠道上端点可能不同。 */
-const ENDPOINT_CACHE_KEY = "ecom:image-endpoint:v2";
+/**
+ * v3：缓存键补上「这次有没有参考图」。
+ *
+ * 同一个模型的两条路径可能落在不同端点上（无图走 generations、带图走 edits），
+ * 而 v2 的键只有「格式 + 域名 + 模型」，跑一次文生图就会把这个模型的缓存改写成 generations，
+ * 接着改图时缓存被排到最前，先白撞一次 generations 才回退——Comfly 恰好两种路由都收 image 字段，
+ * 换成标准 OpenAI 站就是一次 400。缓存是「这个模型的这类请求该走哪」的结论，不是「这个模型走哪」。
+ */
+const ENDPOINT_CACHE_KEY = "ecom:image-endpoint:v3";
 
 export type EcomImageEndpoint = "edits" | "generations" | "chat" | "gemini";
 
@@ -85,31 +92,43 @@ function readEndpointCache(): EndpointCache {
     }
 }
 
-/** 同名模型挂在不同渠道上端点可能不一样，所以缓存键要带上接口格式和域名。 */
-function endpointCacheKey(config: AiConfig, model: string) {
+/**
+ * 同名模型挂在不同渠道上端点可能不一样，所以缓存键要带上接口格式和域名；
+ * 同一模型带不带参考图走的路也可能不一样，所以再带上这一维。
+ */
+function endpointCacheKey(config: AiConfig, model: string, hasReferences: boolean) {
     const host = config.baseUrl.trim().replace(/\/+$/, "");
-    return `${config.apiFormat}|${host}|${model}`;
+    return `${config.apiFormat}|${host}|${model}|${hasReferences ? "ref" : "text"}`;
 }
 
-function rememberEndpoint(config: AiConfig, model: string, endpoint: EcomImageEndpoint) {
+function rememberEndpoint(
+    config: AiConfig,
+    model: string,
+    hasReferences: boolean,
+    endpoint: EcomImageEndpoint,
+) {
     try {
         const cache = readEndpointCache();
-        cache[endpointCacheKey(config, model)] = endpoint;
+        cache[endpointCacheKey(config, model, hasReferences)] = endpoint;
         globalThis.localStorage?.setItem(ENDPOINT_CACHE_KEY, JSON.stringify(cache));
     } catch {
         // 存不了就下次重新探测，不影响出图
     }
 }
 
-export function cachedImageEndpoint(config: AiConfig, model: string): EcomImageEndpoint | undefined {
-    return readEndpointCache()[endpointCacheKey(config, model)];
+export function cachedImageEndpoint(
+    config: AiConfig,
+    model: string,
+    hasReferences: boolean,
+): EcomImageEndpoint | undefined {
+    return readEndpointCache()[endpointCacheKey(config, model, hasReferences)];
 }
 
 /** 缓存的端点失效了就删掉：下次仍从「按模型挑的默认顺序」开始，而不是从一个已知会失败的端点开始。 */
-function forgetEndpoint(config: AiConfig, model: string) {
+function forgetEndpoint(config: AiConfig, model: string, hasReferences: boolean) {
     try {
         const cache = readEndpointCache();
-        const key = endpointCacheKey(config, model);
+        const key = endpointCacheKey(config, model, hasReferences);
         if (!(key in cache)) return;
         delete cache[key];
         globalThis.localStorage?.setItem(ENDPOINT_CACHE_KEY, JSON.stringify(cache));
@@ -136,7 +155,7 @@ function candidateEndpoints(config: AiConfig, model: string, hasReferences: bool
           : hasReferences
             ? ["edits", "chat", "gemini", "generations"]
             : ["generations", "chat", "gemini"];
-    const cached = cachedImageEndpoint(config, model);
+    const cached = cachedImageEndpoint(config, model, hasReferences);
     if (!cached || !base.includes(cached)) return base;
     return [cached, ...base.filter((item) => item !== cached)];
 }
@@ -439,7 +458,8 @@ export async function requestEcomImage(
 ): Promise<EcomImageResponse> {
     const model = config.model || config.imageModel;
     const requestConfig = resolveModelRequestConfig(config, model);
-    const candidates = candidateEndpoints(requestConfig, model, references.length > 0);
+    const hasReferences = references.length > 0;
+    const candidates = candidateEndpoints(requestConfig, model, hasReferences);
     const failures: string[] = [];
 
     for (const endpoint of candidates) {
@@ -449,7 +469,7 @@ export async function requestEcomImage(
                 failures.push(`${ECOM_ENDPOINT_LABEL[endpoint]}: ${i18n.t("studio.generate.emptyResult")}`);
                 continue;
             }
-            rememberEndpoint(requestConfig, model, endpoint);
+            rememberEndpoint(requestConfig, model, hasReferences, endpoint);
             return { ...result, endpoint };
         } catch (error) {
             if (options?.signal?.aborted) throw error;
@@ -464,7 +484,7 @@ export async function requestEcomImage(
             const retryable = isEndpointMismatch(message) || looksLikeUnsupportedEndpoint(normalized, message);
             if (!retryable) throw normalized;
             // 缓存的端点已经失效，清掉，下次别再从一个必然失败的端点开始
-            if (endpoint === candidates[0]) forgetEndpoint(requestConfig, model);
+            if (endpoint === candidates[0]) forgetEndpoint(requestConfig, model, hasReferences);
             failures.push(`${ECOM_ENDPOINT_LABEL[endpoint]} → ${message}`);
         }
     }

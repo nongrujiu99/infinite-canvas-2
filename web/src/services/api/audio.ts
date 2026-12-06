@@ -5,6 +5,7 @@ import { audioMimeType, normalizeAudioFormatValue, normalizeAudioSpeedValue, nor
 import { uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { buildApiUrl, resolveModelRequestConfig, resolveModelScript, withLocalProxy, type AiConfig } from "@/stores/use-config-store";
 import { runModelScript } from "./model-script";
+import { explainRateLimit } from "./rate-limit";
 
 type RequestOptions = { signal?: AbortSignal };
 const apiText = (key: string, options?: Record<string, unknown>) => i18n.t(`apiErrors.${key}`, options);
@@ -138,6 +139,8 @@ function readAxiosError(error: unknown, fallback: string) {
         if (!error.response && error.code === "ERR_NETWORK") return apiText("requestFailed");
         const responseData = error.response?.data;
         const apiMsg = readApiErrorMessage(responseData);
+        // 429 先本地化：上游限流文案是英文原句，见 explainRateLimit。
+        if (error.response?.status === 429) return explainRateLimit(apiMsg);
         if (apiMsg) return apiMsg;
         const statusMsg = statusMessage(error.response?.status, fallback);
         if (statusMsg) return statusMsg;

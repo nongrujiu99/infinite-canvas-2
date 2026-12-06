@@ -3,6 +3,7 @@ import axios from "axios";
 import i18n from "@/i18n";
 import { buildApiUrl, resolveModelRequestConfig, resolveModelScript, withLocalProxy, type AiConfig, type ModelChannel, type ReasoningEffort } from "@/stores/use-config-store";
 import { normalizeScriptImages, runModelScript } from "./model-script";
+import { explainRateLimit } from "./rate-limit";
 import { nanoid } from "nanoid";
 import { dataUrlToFile } from "@/lib/image-utils";
 import { normalizeImageMimeType } from "@/lib/image-mime";
@@ -401,6 +402,11 @@ function readAxiosError(error: unknown, fallback: string) {
             return cause ? apiText("networkErrorDetail", { detail: cause }) : apiText("requestFailed");
         }
         const responseData = error.response?.data;
+        /*
+         * 429 要先于「body 里有 message 就用 message」处理：上游限流文案是英文原句，
+         * 直接透传等于中文界面里冒英文。限流与配额用尽分开说，见 explainRateLimit。
+         */
+        if (error.response?.status === 429) return explainRateLimit(readApiErrorMessage(responseData));
         // Prefer the API error from the response body.
         const apiMsg = readApiErrorMessage(responseData);
         if (apiMsg) return explainGoogleAuthError(apiMsg);

@@ -111,6 +111,7 @@ export default {
         apiKeyRequired: "Configure the API key first",
         authenticationFailed: "Authentication failed. Check the API key, plan permissions, and model permissions.",
         rateLimited: "The request was rate-limited or the quota is insufficient. Try again later.",
+        quotaExhausted: "Quota or credits are exhausted. Check your balance and plan limits, then top up or switch keys and retry.",
         notFound: "The endpoint was not found (404). Check the Base URL and selected model.",
         badGateway: "Gateway error (502). The API service is temporarily unavailable.",
         serviceBusy: "Service unavailable (503). Try again later.",

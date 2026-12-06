@@ -116,10 +116,12 @@ persist 升 v4：老数据补 `mode: "product"`、`label` 取 `styleName`；`tri
 3. **T3 页面壳**：三栏骨架（模式竖栏 / 控制区 / 结果墙）、`< xl` 回落为页头 + 横向分段、按模式布局、生成条摘要分支。验收：`≥ xl` 时标题在竖栏顶部、渠道圆点在竖栏底部；缩到 1024px 竖栏消失、标题回到顶部；切模式不串数据、刷新回到上次模式。
 4. **T4 文生图**：提示词输入 + 生成 + 结果落库。验收：无图也能出图，标签/下载名正确。
 5. **T5 图生图**：1–4 张输入图（移除、排序）+ 提示词。验收：edits 端点命中、图片顺序与提示词里的「图片N」一致。
-6. **T6 文案与文档**：改名为「图像工作台」（导航、标题、副标题、英文文案），补齐 `studio.mode.*` 等中英键，更新 CHANGELOG 与 pending-test。
+6. **T6 文案与文档**：改名为「图像工作台」（导航、标题、副标题、英文文案），补齐 `studio.mode.*` 等中英键，更新 CHANGELOG 与 pending-test。✅ 已完成（2026-12-06）：中文 7 处替换，英文侧原本就是 `Image Studio`；`studio.mode.*` 随 T4/T5 合并调整，CHANGELOG 与中英 pending-test 均已补条目。
 7. **T7 回归**：产品图模式全路径、刷新持久化、停止与部分失败。
 
 > **进度（2026-12-04）**：T1–T3 已完成。结果模型升到 v4（旧结果补 `mode: "product"`、`label` 取原配方名）；输出参数拆为 `OutputSettings` 与两个可单独插入的子块，产品图模式仍按原顺序渲染；页面改为三栏，`≥ xl` 显示竖栏、`< xl` 回落为页头 + 横向分段，模式持久化。文生图/图生图当前只有「占位 + 输出参数」，生成按钮禁用，等 T4/T5 接表单。
+
+> **进度（2026-12-06）**：T1–T6 全部完成，T7 回归进行中。T4 与 T5 **没有按原计划拆成两个模式**，而是合并成一个「自由生图」入口——两者的提示词、输出参数、生成条、结果墙 100% 共用，差异只有「有没有参考图」这一个布尔量，所以入口只存 `entry`（`product | free`），实际路径由 `studioModeOf(entry, imageCount)` 派生（`text` / `edit` 仅作为结果来源），`ecom-studio-settings` 升到 v5。透明开关按模型能力过滤、端点缓存键区分有无参考图、429 本地化、改名 T6 均已完成。
 
 ### 3.6 风险与边界
 
@@ -141,7 +143,7 @@ persist 升 v4：老数据补 `mode: "product"`、`label` 取 `styleName`；`tri
 
 ### 命名改动的影响面
 
-全仓「生图工作台」出现 58 处、11 个文件，集中在：`i18n/locales/zh-CN.ts`（导航、页面副标题）、`components/agent/agent-result-card.tsx`、`components/layout/page-header.tsx`、`stores/use-asset-store.ts` 等用户可见文案，以及文档、CHANGELOG 与代码注释。
+全仓「生图工作台」曾出现 58 处、11 个文件，但**用户可见的只有 7 处**，都在 `i18n/locales/zh-CN.ts`（`imageWorkbench.title/busy/source/unsupportedAsset`、模板空态提示、`navigation.image`、WebDAV 同步域名 `imageWorkbench`）；其余是代码注释、CHANGELOG 历史条目与 docs 的既有验收记录，按历史叙述保留旧称。英文侧一直是 `Image Studio`，无需改动。
 
 处理口径：
 

@@ -198,3 +198,15 @@ persist 升 v5：v4 先给老结果补 `mode: "product"` 与 `label`（取原配
 
 图像工作台侧另有一处取舍：正文的还原点（`promptUndo`）是**单槽**，`kind` 区分「优化」与「反推」。分成两个槽会出现「撤销反推」把文本退回到更早的「优化前」，语义错位；单槽的规则是「后改写的覆盖先改写的」，`setPrompt` 一律清槽，写入方自己重挂。
 
+
+## 六、参考图的三个交互（2026-12-07 补充）
+
+槽位只有 1/4 宽，原先是「只能看、只能删」。补的三件事都围绕一个前提：**顺序就是提交顺序**。
+
+| 交互 | 实现 | 关键取舍 |
+| --- | --- | --- |
+| 点开看大图 | 受控 `antd` Image：`preview={{ open: true, src, onOpenChange }}` | antd 6 已弃用 `visible` / `onVisibleChange`，沿用会退化成「打开后又自己关掉」。不把 Image 直接当缩略图，是因为它自带的 hover 蒙层会盖住右上角的「反推」「移除」 |
+| 粘贴加图 | `document` 上的 `paste` 监听，复用 `acceptFiles` | 不绑在槽位上：截完图最顺手的动作是直接粘，不该先找到空格子。只在剪贴板真含图片时 `preventDefault`，纯文本粘贴不受影响。`EditInputs` 只在自由生图渲染，监听范围天然正确 |
+| 拖动排序 | 原生 HTML5 DnD（无新依赖），`dragOrder` 记起点与落点 | 与文件拖入的 `dragging` 分开：外来文件不接管 `dragover`。触屏不支持 HTML5 DnD，未做 pointer 方案 |
+
+**编号要跟着图走，不是跟着格子。** 删图是「编号塌陷」（`renumberImageReferenceLabels`，后面整体前移、指向被删那张的直接移除）；排序是「编号换位」（`remapImageReferenceLabels(order)`，`order[oldIndex] = newIndex`）。两者不能复用同一个函数：塌陷会丢编号，换位不能丢。映射按 `id` 反查新下标，不按数字平移，避免以后插入/删除时算错。正文里出现超出张数的编号（如只有 2 张却写了「图片4」）不参与重排，原样保留。

@@ -24,6 +24,10 @@ description: Implemented changes that still need manual verification
 
 | ☐ | No explanatory notes in the empty freeform state | Enter “Freeform” with nothing set up: the references block only shows the “References · optional” header and the dashed add box — no “No image means plain text to image…”; the prompt box shows just the placeholder, and below it only “Prompt library / Optimize / counter” — no “This text goes to the model as-is…”. After adding one reference image, “Submitted in order…” and “Describe only the change… · type @ to reference” appear. |  |
 
+| ☐ | Reference image opens full size | Add one reference image under Freeform and click anywhere on the thumbnail: a dark overlay appears with the image centred, plus rotate, flip and zoom controls at the bottom; close with the top-right button or Esc. Opening another thumbnail afterwards shows that image. | ✅ open / close verified |
+| ☐ | Paste an image into references | Copy an image (screenshot or right-click → copy) and press Ctrl/Cmd+V anywhere on the page: the image lands in the references row with “Added 1 reference images from the clipboard”, and the counter and numbering update. With four images already present, pasting only reports “Up to 4 images”. Pasting plain text still works: text lands in the prompt box and the reference count stays unchanged. | ✅ synthetic event verified; real system clipboard to spot-check |
+| ☐ | Drag thumbnails to reorder | Add three references and write “Image 1 is the subject, Image 2 sets the style, Image 3 is the background”. Drag the first thumbnail onto the third: the source fades, the drop target gets a primary-colour ring, and on release the order becomes 2, 3, 1 while the prompt becomes “Image 3 is the subject, Image 1 sets the style, Image 2 is the background” — labels follow the images, not the slots. The hint line ends with “Drag thumbnails to reorder”. Dropping a file from the desktop onto a thumbnail does not trigger reordering. | ✅ order and label remap verified |
+
 ## v0.36.0 - 2026-12-06
 
 | Done | Check | How to click · what to see | Note |

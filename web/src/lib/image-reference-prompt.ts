@@ -42,6 +42,35 @@ export function renumberImageReferenceLabels(text: string, removedIndex: number,
         .trim();
 }
 
+/**
+ * 调整参考图顺序后，把提示词里的「图片N」跟着图一起挪。
+ *
+ * 和删图不是一回事：删图是编号塌陷（后面往前补），这里是换位——用户写的
+ * 「图片2 当风格参考」指的是那张图本身，图挪到第 1 位，编号也得跟着变成「图片1」，
+ * 否则同一句话会突然指向另一张图。`order[oldIndex] = newIndex`。
+ */
+export function remapImageReferenceLabels(text: string, order: number[]) {
+    if (!text || order.length <= 1) return text;
+    const labels = labelsOf(order.length);
+    if (!labels.some((label) => text.includes(label))) return text;
+    const pattern = new RegExp(labels.map(escapeRegExp).join("|"), "g");
+    return text.replace(pattern, (match) => {
+        const index = labels.indexOf(match);
+        const next = index >= 0 ? order[index] : undefined;
+        // 新顺序里找不到这张（理论上不会发生）就原样留着，不把编号抹掉
+        return next === undefined || next < 0 || next >= labels.length ? match : labels[next];
+    });
+}
+
+/** 把 from 位置的元素搬到 to 位置，其余元素依次顺移；越界或原地不动时原样返回。 */
+export function moveItemTo<T>(items: T[], from: number, to: number) {
+    if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) return items;
+    const next = [...items];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    return next;
+}
+
 function labelsOf(count: number) {
     return Array.from({ length: count }, (_, index) => imageReferenceLabel(index));
 }

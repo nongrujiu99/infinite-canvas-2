@@ -7,7 +7,7 @@ import { EDIT_INPUT_MAX } from "@/constant/studio/edit";
 import { STUDIO_PROMPT_MAX } from "@/constant/studio/prompt";
 import { boxFromScale } from "@/lib/ecom/framing";
 import { ECOM_EXTRA_PROMPT_MAX } from "@/lib/ecom/prompt-builder";
-import { renumberImageReferenceLabels } from "@/lib/image-reference-prompt";
+import { moveItemTo, remapImageReferenceLabels, renumberImageReferenceLabels } from "@/lib/image-reference-prompt";
 import { localForageStorage } from "@/lib/localforage-storage";
 import { resolveImageUrl } from "@/services/image-storage";
 import type { EcomAnglePolicy, EcomProductAnalysis, EcomReferenceDigest, EcomReferenceMode, EcomSubjectAnchor, EcomSubjectBox, EcomSubjectScale } from "@/types/ecom";
@@ -210,6 +210,8 @@ type EcomStudioStore = {
 
     /** 图生图：追加一张输入图（超出 4 张的部分直接忽略）。 */
     addEditInput: (image: ReferenceImage) => void;
+    /** 拖动排序：把 from 位置搬到 to 位置，正文里的「图片N」跟着一起换位。 */
+    moveEditInput: (from: number, to: number) => void;
     removeEditInput: (id: string) => void;
 
     setRatio: (ratio: string) => void;
@@ -362,6 +364,15 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             removeReference: (id) => set((state) => ({ references: state.references.filter((item) => item.image.id !== id) })),
             // 上限挡在 store 里：连续拖进多张时组件层的 remaining 可能算旧值，最终由这里兜住
             addEditInput: (image) => set((state) => (state.editInputs.length >= EDIT_INPUT_MAX ? state : { editInputs: [...state.editInputs, image] })),
+            moveEditInput: (from, to) =>
+                set((state) => {
+                    const editInputs = moveItemTo(state.editInputs, from, to);
+                    if (editInputs === state.editInputs) return state;
+                    // 编号跟着图走：按 id 反查新下标，而不是按数字平移，避免以后加删除/插入时算错
+                    const nextIndexById = new Map(editInputs.map((item, index) => [item.id, index]));
+                    const order = state.editInputs.map((item) => nextIndexById.get(item.id) ?? -1);
+                    return { editInputs, prompt: remapImageReferenceLabels(state.prompt, order) };
+                }),
             removeEditInput: (id) =>
                 set((state) => {
                     const index = state.editInputs.findIndex((item) => item.id === id);

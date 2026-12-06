@@ -1,7 +1,7 @@
-import { App, Spin, Tooltip } from "antd";
+import { App, Image, Spin, Tooltip } from "antd";
 import { ImagePlus, Loader2, ScanText, X } from "lucide-react";
 import { nanoid } from "nanoid";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { EDIT_INPUT_MAX } from "@/constant/studio/edit";
@@ -27,12 +27,20 @@ export function EditInputs() {
     const inputRef = useRef<HTMLInputElement>(null);
     const [uploading, setUploading] = useState(false);
     const [dragging, setDragging] = useState(false);
+    /** 点开看大图的那张；只用来放大看细节，不参与提交 */
+    const [previewImage, setPreviewImage] = useState<ReferenceImage>();
+    /**
+     * 拖动排序中的起点与落点。
+     * 和文件拖入的 `dragging` 分开：那个是外来文件，这个只在缩略图之间成立。
+     */
+    const [dragOrder, setDragOrder] = useState<{ from: number; over: number }>();
     /** 正在反推的那张；有值就锁住其它反推，连点不会产生多次计费 */
     const [reversingId, setReversingId] = useState<string>();
     const reverseAbortRef = useRef<AbortController | null>(null);
 
     const inputs = useEcomStudioStore((state) => state.editInputs);
     const addEditInput = useEcomStudioStore((state) => state.addEditInput);
+    const moveEditInput = useEcomStudioStore((state) => state.moveEditInput);
     const removeEditInput = useEcomStudioStore((state) => state.removeEditInput);
     const prompt = useEcomStudioStore((state) => state.prompt);
     const setPrompt = useEcomStudioStore((state) => state.setPrompt);
@@ -102,29 +110,55 @@ export function EditInputs() {
         });
     }
 
-    async function acceptFiles(list: FileList | null) {
-        const files = Array.from(list ?? []);
-        if (!files.length) return;
-        const images = files.filter((file) => file.type.startsWith("image/"));
-        if (!images.length) {
-            message.error(t("studio.product.notImage"));
-            return;
-        }
-        // 一次拖进来超过剩余格数时只取前面几张，多出来的不静默吞掉
-        const accepted = images.slice(0, remaining);
-        if (images.length > accepted.length) message.info(t("studio.mode.editTooMany", { max: EDIT_INPUT_MAX }));
-        setUploading(true);
-        try {
-            for (const file of accepted) {
-                const uploaded = await uploadImage(file);
-                addEditInput({ id: nanoid(), name: file.name, type: uploaded.mimeType, dataUrl: uploaded.url, storageKey: uploaded.storageKey });
+    /**
+     * 文件入口只有这一条：点选、拖拽、粘贴都走它。
+     * 超过剩余格数时只取前几张，多出来的明确提示，不静默吞掉。
+     * `source` 只影响提示语——粘贴没有任何点击动作，需要一句「图确实进来了」的确认。
+     */
+    const acceptFiles = useCallback(
+        async (list: FileList | File[] | null, source: "pick" | "paste" = "pick") => {
+            const images = Array.from(list ?? []).filter((file) => file.type.startsWith("image/"));
+            if (!images.length) {
+                message.error(t("studio.product.notImage"));
+                return;
             }
-        } catch (error) {
-            message.error(error instanceof Error ? error.message : t("studio.product.uploadFailed"));
-        } finally {
-            setUploading(false);
-        }
-    }
+            const accepted = images.slice(0, remaining);
+            if (images.length > accepted.length) message.info(t("studio.mode.editTooMany", { max: EDIT_INPUT_MAX }));
+            if (!accepted.length) return;
+            setUploading(true);
+            try {
+                for (const file of accepted) {
+                    const uploaded = await uploadImage(file);
+                    addEditInput({ id: nanoid(), name: file.name || "clipboard-image.png", type: uploaded.mimeType, dataUrl: uploaded.url, storageKey: uploaded.storageKey });
+                }
+                if (source === "paste") message.success(t("studio.mode.pasteAdded", { count: accepted.length }));
+            } catch (error) {
+                message.error(error instanceof Error ? error.message : t("studio.product.uploadFailed"));
+            } finally {
+                setUploading(false);
+            }
+        },
+        [addEditInput, message, remaining, t],
+    );
+
+    /*
+     * 粘贴挂在 document 上，而不是绑在槽位上：截完图最顺手的动作就是直接按粘贴，
+     * 不该逼用户先找到那个空格子点一下。只在剪贴板真的含图片时接管，
+     * 纯文本粘贴照旧走浏览器默认（否则提示词框里粘文字会失效）。
+     */
+    useEffect(() => {
+        const onPaste = (event: ClipboardEvent) => {
+            const images = Array.from(event.clipboardData?.items ?? [])
+                .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+                .map((item) => item.getAsFile())
+                .filter((file): file is File => Boolean(file));
+            if (!images.length) return;
+            event.preventDefault();
+            void acceptFiles(images, "paste");
+        };
+        document.addEventListener("paste", onPaste);
+        return () => document.removeEventListener("paste", onPaste);
+    }, [acceptFiles]);
 
     return (
         <div>
@@ -140,6 +174,25 @@ export function EditInputs() {
                 }}
             />
 
+            {/*
+             * 大图用受控的 antd 预览：图片本身藏起来、只借用它的浮层。
+             * 不直接拿 Image 当缩略图，是因为它自带的 hover 蒙层会盖住上面的反推与删除按钮。
+             */}
+            {previewImage ? (
+                <Image
+                    src={previewImage.dataUrl}
+                    alt={t("studio.mode.editInputs")}
+                    style={{ display: "none" }}
+                    preview={{
+                        open: true,
+                        src: previewImage.dataUrl,
+                        onOpenChange: (open) => {
+                            if (!open) setPreviewImage(undefined);
+                        },
+                    }}
+                />
+            ) : null}
+
             <div className="mb-1 flex items-center justify-between gap-2">
                 <span className="text-xs font-medium tracking-wide text-muted-foreground">{t("studio.mode.editInputs")}</span>
                 {/* 0 张时写「可选」：空槽位是正常起点，不是待办事项 */}
@@ -154,8 +207,46 @@ export function EditInputs() {
 
             <div className="grid grid-cols-4 gap-2">
                 {inputs.map((image, index) => (
-                    <div key={image.id} className="group relative aspect-square overflow-hidden rounded-lg border border-border bg-muted">
-                        <img src={image.dataUrl} alt={image.name} className="size-full object-cover" loading="lazy" decoding="async" />
+                    <div
+                        key={image.id}
+                        draggable
+                        onDragStart={(event) => {
+                            setDragOrder({ from: index, over: index });
+                            event.dataTransfer.effectAllowed = "move";
+                            // Firefox 不 setData 就不会真的开始拖动
+                            event.dataTransfer.setData("text/plain", String(index));
+                        }}
+                        onDragOver={(event) => {
+                            // 只有内部发起的拖动才接管：外部文件拖到缩略图上时不拦，避免抢掉上传
+                            if (!dragOrder) return;
+                            event.preventDefault();
+                            event.dataTransfer.dropEffect = "move";
+                            setDragOrder((prev) => (prev && prev.over !== index ? { ...prev, over: index } : prev));
+                        }}
+                        onDrop={(event) => {
+                            if (!dragOrder) return;
+                            event.preventDefault();
+                            moveEditInput(dragOrder.from, index);
+                            setDragOrder(undefined);
+                        }}
+                        onDragEnd={() => setDragOrder(undefined)}
+                        className={cn(
+                            "group relative aspect-square overflow-hidden rounded-lg border border-border bg-muted",
+                            // 拖动中把原位置淡下去，落点用主题色描边，用户能看出「会插到这里」
+                            dragOrder?.from === index ? "opacity-40" : undefined,
+                            dragOrder && dragOrder.over === index && dragOrder.from !== index ? "ring-2 ring-primary ring-offset-1 ring-offset-background" : undefined,
+                        )}
+                    >
+                        {/* 槽位只有 1/4 宽，细节看不清；整张图就是「看大图」的按钮，不另加图标占地方 */}
+                        <button
+                            type="button"
+                            onClick={() => setPreviewImage(image)}
+                            aria-label={t("studio.mode.viewImage")}
+                            title={t("studio.mode.viewImage")}
+                            className="block size-full cursor-zoom-in focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-inset focus-visible:outline-none"
+                        >
+                            <img src={image.dataUrl} alt={image.name} className="size-full object-cover" loading="lazy" decoding="async" draggable={false} />
+                        </button>
                         {/* 编号就是提交顺序，第一张是主体 */}
                         <span className="absolute top-1 left-1 rounded bg-background/85 px-1 text-[10px] leading-4 tabular-nums text-muted-foreground">{index + 1}</span>
                         {/*
@@ -207,13 +298,18 @@ export function EditInputs() {
                         )}
                     >
                         {uploading ? <Spin size="small" /> : <ImagePlus className="size-4" />}
-                        <span className="text-[11px] leading-3">{t("studio.mode.editAdd")}</span>
+                        <span className="text-[11px] leading-3">{empty ? t("studio.mode.editAddOrPaste") : t("studio.mode.editAdd")}</span>
                     </button>
                 ) : null}
             </div>
 
             {/* 空槽位是正常起点（纯文生图），不写解释；加了图才提示顺序含义 */}
-            {inputs.length ? <p className="mt-1.5 text-xs leading-4 text-muted-foreground">{t("studio.mode.editInputsHint")}</p> : null}
+            {inputs.length ? (
+                <p className="mt-1.5 text-xs leading-4 text-muted-foreground">
+                    {t("studio.mode.editInputsHint")}
+                    {inputs.length > 1 ? ` · ${t("studio.mode.editReorderHint")}` : null}
+                </p>
+            ) : null}
         </div>
     );
 }

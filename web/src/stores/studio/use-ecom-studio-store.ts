@@ -7,6 +7,7 @@ import { EDIT_INPUT_MAX } from "@/constant/studio/edit";
 import { STUDIO_PROMPT_MAX } from "@/constant/studio/prompt";
 import { boxFromScale } from "@/lib/ecom/framing";
 import { ECOM_EXTRA_PROMPT_MAX } from "@/lib/ecom/prompt-builder";
+import { renumberImageReferenceLabels } from "@/lib/image-reference-prompt";
 import { localForageStorage } from "@/lib/localforage-storage";
 import { resolveImageUrl } from "@/services/image-storage";
 import type { EcomAnglePolicy, EcomProductAnalysis, EcomReferenceDigest, EcomReferenceMode, EcomSubjectAnchor, EcomSubjectBox, EcomSubjectScale } from "@/types/ecom";
@@ -339,7 +340,14 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             removeReference: (id) => set((state) => ({ references: state.references.filter((item) => item.image.id !== id) })),
             // 上限挡在 store 里：连续拖进多张时组件层的 remaining 可能算旧值，最终由这里兜住
             addEditInput: (image) => set((state) => (state.editInputs.length >= EDIT_INPUT_MAX ? state : { editInputs: [...state.editInputs, image] })),
-            removeEditInput: (id) => set((state) => ({ editInputs: state.editInputs.filter((item) => item.id !== id) })),
+            removeEditInput: (id) =>
+                set((state) => {
+                    const index = state.editInputs.findIndex((item) => item.id === id);
+                    if (index < 0) return state;
+                    const editInputs = state.editInputs.filter((item) => item.id !== id);
+                    // 编号即提交顺序：删一张后提示词里的「图片N」要跟着重排，否则会指向错的那张
+                    return { editInputs, prompt: renumberImageReferenceLabels(state.prompt, index, editInputs.length) };
+                }),
 
             setRatio: (ratio) => set({ ratio }),
             setScale: (scale) => set({ scale }),

@@ -5,9 +5,16 @@ description: Implemented changes that still need manual verification
 
 # Pending Tests
 
-> Only the three latest releases (v0.36.0 / v0.35.0 / v0.34.0) are listed; for older versions, walk the release blocks in `CHANGELOG.md`.
+> Only the three latest releases (v0.36.0 / v0.35.0 / v0.34.0) plus an “Unreleased” block are listed; for older versions, walk the release blocks in `CHANGELOG.md`.
 > Tick things off in the “Done” column. Rows marked ✅ under “Note” were already verified while shipping this release, so they can be skipped. The Chinese page (`pending-test.zh-CN.mdx`) carries the same rows with the full step-by-step scripts.
 > No Gemini / Vertex channel at hand? Multi-image and partial-failure cases can be produced with the current channel through DevTools: press Stop mid-run to check that produced images are kept, and right-click an `images/*` request in the Network panel → Block request URL to fail the later ones (remove the blocking rule afterwards).
+
+## Unreleased (next version)
+
+| Done | Check | How to click · what to see | Note |
+| --- | --- | --- | --- |
+| ☐ | `@` reference in a freeform prompt | Add 2–4 reference images, then type `@` in the prompt (line start, after a space, or right after a Chinese character): a menu lists thumbnails with “Image 1…” labels; typing “3” filters to “Image 3”; Enter or click inserts “Image 3 ” with a light blue chip. One backspace removes the whole label, not a single character. Remove the first image and “Image 3” in the text becomes “Image 2” while the label pointing at the removed image disappears; with no images, `@` opens nothing; the English UI uses “Image N”. |  |
+| ☐ | “Optimize” on a freeform prompt | Write “a mug on a wooden table” and click Optimize under the prompt: the box is replaced by a fuller description (scene, composition, light, material, palette) in the same language, with any `Image N` markers intact; an Undo button appears and restores the original. The button spins and is disabled while running; without a text model it explains why and opens the settings dialog. |  |
 
 ## v0.36.0 - 2026-12-06
 

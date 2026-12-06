@@ -1,11 +1,12 @@
-import { InputNumber, Select, Switch, Tooltip } from "antd";
-import { useMemo, type ReactNode } from "react";
+import { App, InputNumber, Select, Switch, Tooltip } from "antd";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ModelPicker } from "@/components/model-picker";
+import { imageEditModels, supportsImageEditModel } from "@/lib/canvas/image-edit-preferences";
 import { adaptMediaSizeToModel, imageSizePresets, mediaRatioOptionsForModel, mediaScaleOptionsForModel, parsePixelSize } from "@/lib/media-size";
 import { useEcomStudioStore } from "@/stores/studio/use-ecom-studio-store";
-import type { AiConfig } from "@/stores/use-config-store";
+import { modelOptionName, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 
 /** 字段标签与下拉的统一样式；生成设置与输出参数共用，避免两个文件各写一套。 */
 export const FIELD_LABEL = "mb-1 block text-xs font-medium tracking-wide text-muted-foreground";
@@ -138,32 +139,64 @@ export function OutputModelField({
  * 既没有为它单开一列（那会把模型压窄），又在视觉上和三个输出参数排在同一带；
  * 标签行右侧本来就在「模型」二字的对立面，天然右对齐。
  * 窄屏（< sm）四列挤不下：三个短字段排一行，模型换到下一行占满整宽。
+ *
+ * 有参考图时模型要能改图：按图数过滤可选模型，当前的不兼容就自动换一个并说明。
+ * 这件事不能在请求层兜底——那时钱已经花出去了，用户只会看到一次失败。
  */
 export function OutputSettings({ config, onModelChange }: { config: AiConfig; onModelChange: (model: string) => void }) {
     const { t } = useTranslation();
+    const { message } = App.useApp();
     const model = useEcomStudioStore((state) => state.model);
     const transparentBackground = useEcomStudioStore((state) => state.transparentBackground);
     const setTransparentBackground = useEcomStudioStore((state) => state.setTransparentBackground);
+    const entry = useEcomStudioStore((state) => state.entry);
+    const inputCount = useEcomStudioStore((state) => state.editInputs.length);
     const activeModel = model || config.model || config.imageModel;
 
+    // 只有自由生图且有参考图时才是在改图；产品图的模型由 StudioSettings 那边管
+    const requireEdit = entry === "free" && inputCount > 0;
+    const editModels = useMemo(() => (requireEdit ? imageEditModels(config, "reference", inputCount) : []), [config, inputCount, requireEdit]);
+    // 渠道一个能改图的模型都没有时才会出现：本身就没有生图模型不算这种情形，底部另有「没配渠道」的提示
+    const hasImageModels = useMemo(() => selectableModelsByCapability(config, "image").length > 0, [config]);
+    const modelCompatible = !requireEdit || editModels.includes(activeModel);
+
+    useEffect(() => {
+        // 渠道里一个能改图的都没有时不切：把模型清空只会让整页更没法用，问题留给下面那行提示
+        if (!requireEdit || !editModels.length || modelCompatible) return;
+        onModelChange(editModels[0]);
+        // 传的是内部 id（渠道::模型），提示里要换成展示名，否则会出现 default::gpt-image-2
+        message.info(t("studio.mode.modelSwitched", { model: modelOptionName(editModels[0]) }));
+    }, [editModels, message, modelCompatible, onModelChange, requireEdit, t]);
+
     return (
-        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-[4.5rem_3.5rem_4.5rem_minmax(0,1fr)]">
-            <SizeFields config={config} />
-            <div className="col-span-3 min-w-0 sm:col-span-1">
-                {/* 行高钉死 16px：开关与旁边的标签同高，整行的基线才和比例/张数/分辨率齐平（否则模型框会被顶低 4px） */}
-                <div className="mb-1 flex h-4 items-center justify-between gap-2">
-                    <span className={[FIELD_LABEL, "mb-0 leading-4"].join(" ")}>{t("studio.settings.model")}</span>
-                    {/* 透明背景：与画布同一个开关语义；四个字塞不进标签行，全文进悬停提示 */}
-                    <Tooltip title={t("studio.settings.transparentHint")} mouseEnterDelay={0.4}>
-                        <span className="flex h-4 shrink-0 cursor-help items-center gap-1.5 text-xs leading-4 text-muted-foreground">
-                            {t("studio.settings.transparent")}
-                            <Switch size="small" checked={transparentBackground} onChange={setTransparentBackground} />
-                        </span>
-                    </Tooltip>
+        <>
+            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-[4.5rem_3.5rem_4.5rem_minmax(0,1fr)]">
+                <SizeFields config={config} />
+                <div className="col-span-3 min-w-0 sm:col-span-1">
+                    {/* 行高钉死 16px：开关与旁边的标签同高，整行的基线才和比例/张数/分辨率齐平（否则模型框会被顶低 4px） */}
+                    <div className="mb-1 flex h-4 items-center justify-between gap-2">
+                        <span className={[FIELD_LABEL, "mb-0 leading-4"].join(" ")}>{t("studio.settings.model")}</span>
+                        {/* 透明背景：与画布同一个开关语义；四个字塞不进标签行，全文进悬停提示 */}
+                        <Tooltip title={t("studio.settings.transparentHint")} mouseEnterDelay={0.4}>
+                            <span className="flex h-4 shrink-0 cursor-help items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+                                {t("studio.settings.transparent")}
+                                <Switch size="small" checked={transparentBackground} onChange={setTransparentBackground} />
+                            </span>
+                        </Tooltip>
+                    </div>
+                    <ModelPicker
+                        config={config}
+                        value={activeModel}
+                        onChange={onModelChange}
+                        capability="image"
+                        fullWidth
+                        className={ROW_PICKER}
+                        optionFilter={requireEdit ? (item) => supportsImageEditModel(config, item, "reference", inputCount) : undefined}
+                    />
                 </div>
-                <ModelPicker config={config} value={activeModel} onChange={onModelChange} capability="image" fullWidth className={ROW_PICKER} />
             </div>
-        </div>
+            {requireEdit && hasImageModels && !editModels.length ? <p className="mt-1.5 text-xs leading-4 text-destructive">{t("studio.mode.noEditModel")}</p> : null}
+        </>
     );
 }
 

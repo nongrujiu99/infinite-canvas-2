@@ -21,8 +21,17 @@ export type StudioReference = {
     error?: string;
 };
 
-/** 出图方式。三种模式共用一块结果墙，卡片靠它区分来源。 */
+/** 生成路径。三种路径共用一块结果墙，卡片靠它区分来源。 */
 export type StudioMode = "product" | "text" | "edit";
+
+/**
+ * 页面入口。只有两个：产品图与自由生图。
+ *
+ * 文生图 / 图生图不再是两个入口——它们是同一条自由生图路径上的两种形态，
+ * 由「有没有参考图」派生。分成两个入口时，用户要先想清楚「这次算文生还是图生」，
+ * 而这两者的提示词、输出参数、结果墙其实完全共用。
+ */
+export type StudioEntry = "product" | "free";
 
 /** 一次生成产出的单张图，prompt 快照保证后续改风格不影响历史。 */
 export type StudioResult = {
@@ -79,8 +88,13 @@ type EcomStudioStore = {
     styleId?: string;
     paletteIndex: number;
 
-    /** 当前出图方式。属偏好，持久化：刷新后回到上次用的模式。 */
-    mode: StudioMode;
+    /**
+     * 当前入口。属偏好，持久化：刷新后回到上次用的入口。
+     *
+     * 生成路径（StudioMode）不单独存：它由入口与参考图数量派生，
+     * 存两份会在「加图 / 删图」时对不上——图删光了却还标着图生图，结果卡与下载名就会串。
+     */
+    entry: StudioEntry;
 
     anglePolicy: EcomAnglePolicy;
     targetAngle?: EcomAngleId;
@@ -88,7 +102,8 @@ type EcomStudioStore = {
     references: StudioReference[];
 
     /**
-     * 图生图的输入图（1–4 张）。第一张当主体，后面的当风格 / 场景参考。
+     * 自由生图的参考图（0–4 张）。第一张当主体，后面的当风格 / 场景参考；
+     * 一张都没有就是纯文生图，所以这是空数组也合法。
      *
      * 与 `references` 分开：那是产品图模式用来拆解场景的参考，
      * 这里的图会原样随请求提交，位置和顺序都是用户自己排的。
@@ -162,7 +177,7 @@ type EcomStudioStore = {
 
     selectStyle: (id: string) => void;
     setPaletteIndex: (index: number) => void;
-    setMode: (mode: StudioMode) => void;
+    setEntry: (entry: StudioEntry) => void;
     setAnglePolicy: (policy: EcomAnglePolicy) => void;
     setTargetAngle: (angle?: EcomAngleId) => void;
 
@@ -208,7 +223,7 @@ const PREFERENCE_DEFAULTS = {
     /** -1 表示按产品机身明暗自动挑反差最大的一套。 */
     paletteIndex: -1,
     styleId: ECOM_DEFAULT_STYLE_ID,
-    mode: "product" as StudioMode,
+    entry: "product" as StudioEntry,
     anglePolicy: "keep" as EcomAnglePolicy,
     ratio: "1:1",
     scale: "2k",
@@ -301,7 +316,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
 
             selectStyle: (id) => set({ styleId: id, paletteIndex: -1 }),
             setPaletteIndex: (index) => set({ paletteIndex: index }),
-            setMode: (mode) => set({ mode }),
+            setEntry: (entry) => set({ entry }),
             setAnglePolicy: (policy) =>
                 set((state) => ({
                     anglePolicy: policy,
@@ -413,7 +428,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             partialize: (state) => ({
                 styleId: state.styleId,
                 paletteIndex: state.paletteIndex,
-                mode: state.mode,
+                entry: state.entry,
                 anglePolicy: state.anglePolicy,
                 ratio: state.ratio,
                 scale: state.scale,
@@ -442,8 +457,12 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
              *
              * v4：结果模型泛化。老结果补 mode: "product" 与 label（取原来的 styleName），
              * 卡片从此不再依赖 styleName 一定存在；偏好里补上 mode，刷新回到上次用的模式。
+             *
+             * v5：入口从三个收成两个。偏好里的 mode（product / text / edit）换成 entry
+             * （product / free）：上次停在文生图或图生图的人都落回「自由生图」，
+             * 生成路径再由参考图数量派生。结果里各自的 mode 不动，历史卡片的标签与下载名照旧。
              */
-            version: 4,
+            version: 5,
             migrate: (persisted, version) => {
                 let state = (persisted ?? {}) as Record<string, unknown>;
                 if (version < 3) {
@@ -461,6 +480,11 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                         : state.results;
                     state = { ...state, mode: state.mode ?? "product", results };
                 }
+                if (version < 5) {
+                    // 先读旧的 mode 再把它摘掉：留着会让下次 rehydrate 又把 entry 算错
+                    const { mode: legacyMode, ...rest } = state;
+                    state = { ...rest, entry: legacyMode === "product" || !legacyMode ? "product" : "free" };
+                }
                 return state as typeof state;
             },
         },
@@ -477,6 +501,22 @@ async function restoreResultUrls() {
     const restored = await Promise.all(current.map(async (item) => (item.storageKey ? { ...item, dataUrl: await resolveImageUrl(item.storageKey, item.dataUrl) } : item)));
     useEcomStudioStore.setState({ results: restored, resultsReady: true });
 }
+/** 当前生成路径：产品图固定 product；自由生图按有没有参考图分成 text / edit。 */
+export function studioModeOf(entry: StudioEntry, imageCount: number): StudioMode {
+    if (entry === "product") return "product";
+    return imageCount > 0 ? "edit" : "text";
+}
+
+/**
+ * 页面与结果墙共用这一份派生。
+ * 图数一变路径跟着变，不存在「删光图还标着图生图」这种要手动同步的状态。
+ */
+export function useStudioMode() {
+    const entry = useEcomStudioStore((state) => state.entry);
+    const imageCount = useEcomStudioStore((state) => state.editInputs.length);
+    return studioModeOf(entry, imageCount);
+}
+
 /** 已完成的拆解结果，按上传顺序参与字段合并。页面需要按引用做 memo 时直接用这个纯函数。 */
 export function digestsOf(references: StudioReference[]) {
     return references.filter((item) => item.status === "done" && item.digest).map((item) => item.digest!);

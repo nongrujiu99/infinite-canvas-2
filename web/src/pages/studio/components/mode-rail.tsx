@@ -1,35 +1,34 @@
 import { Tooltip } from "antd";
-import { Images, Package, Wand2, type LucideIcon } from "lucide-react";
+import { Package, Wand2, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { STUDIO_MODE_LABEL_KEY, STUDIO_MODES } from "@/constant/studio/modes";
+import { STUDIO_ENTRIES, STUDIO_ENTRY_LABEL_KEY } from "@/constant/studio/modes";
 import { cn } from "@/lib/utils";
-import type { StudioMode } from "@/stores/studio/use-ecom-studio-store";
+import type { StudioEntry } from "@/stores/studio/use-ecom-studio-store";
 
-/** 图标只在这里用：产品图是一件东西、文生图是凭空写、图生图是两张图之间的关系。 */
-const MODE_ICON: Record<StudioMode, LucideIcon> = {
+/** 图标只在这里用：产品图是一件东西，自由生图是凭空写或照着图改。 */
+const ENTRY_ICON: Record<StudioEntry, LucideIcon> = {
     product: Package,
-    text: Wand2,
-    edit: Images,
+    free: Wand2,
 };
 
 /**
- * 左侧模式竖栏（仅 ≥ xl）。
+ * 左侧入口竖栏（仅 ≥ xl）。
  *
- * 标题、三个模式、渠道状态一起竖着放：横向省下一条通栏，纵向把标题与入口合成一列，
+ * 标题、两个入口、渠道状态一起竖着放：横向省下一条通栏，纵向把标题与入口合成一列，
  * 页面从「顶栏 + 内容」变成「导航 + 控制 + 结果」三栏。
  * 渠道状态从页头右上角移到栏底，既是「模型能不能用」的常驻提示，也填住竖栏下半截的空白。
  */
 export function ModeRail({
-    mode,
+    entry,
     onSelect,
     channelReady,
     modelName,
     subtitle,
     className,
 }: {
-    mode: StudioMode;
-    onSelect: (mode: StudioMode) => void;
+    entry: StudioEntry;
+    onSelect: (entry: StudioEntry) => void;
     channelReady: boolean;
     modelName: string;
     subtitle: string;
@@ -47,9 +46,9 @@ export function ModeRail({
             </div>
 
             <nav aria-label={t("studio.mode.switchHint")} className="flex flex-col gap-0.5">
-                {STUDIO_MODES.map((item) => {
-                    const Icon = MODE_ICON[item];
-                    const active = item === mode;
+                {STUDIO_ENTRIES.map((item) => {
+                    const Icon = ENTRY_ICON[item];
+                    const active = item === entry;
                     return (
                         <button
                             key={item}
@@ -64,7 +63,7 @@ export function ModeRail({
                             )}
                         >
                             <Icon className="size-3.5 shrink-0" strokeWidth={1.8} />
-                            <span className="truncate">{t(STUDIO_MODE_LABEL_KEY[item])}</span>
+                            <span className="truncate">{t(STUDIO_ENTRY_LABEL_KEY[item])}</span>
                         </button>
                     );
                 })}
@@ -86,16 +85,16 @@ export function ModeRail({
  * 窄屏（< xl）的横向分段。
  *
  * 竖栏在 1024px 下会把结果墙压到 300px 出头，所以这一档退回标题下方一条分段：
- * 不追求省空间，只保证三个入口还在、且与竖栏共用同一份顺序与文案。
+ * 不追求省空间，只保证两个入口还在、且与竖栏共用同一份顺序与文案。
  */
-export function ModeSegment({ mode, onSelect, className }: { mode: StudioMode; onSelect: (mode: StudioMode) => void; className?: string }) {
+export function ModeSegment({ entry, onSelect, className }: { entry: StudioEntry; onSelect: (entry: StudioEntry) => void; className?: string }) {
     const { t } = useTranslation();
 
     return (
         <div className={cn("flex rounded-lg border border-border bg-muted/40 p-0.5", className)}>
-            {STUDIO_MODES.map((item) => {
-                const Icon = MODE_ICON[item];
-                const active = item === mode;
+            {STUDIO_ENTRIES.map((item) => {
+                const Icon = ENTRY_ICON[item];
+                const active = item === entry;
                 return (
                     <button
                         key={item}
@@ -108,7 +107,7 @@ export function ModeSegment({ mode, onSelect, className }: { mode: StudioMode; o
                         )}
                     >
                         <Icon className="size-3.5 shrink-0" strokeWidth={1.8} />
-                        {t(STUDIO_MODE_LABEL_KEY[item])}
+                        {t(STUDIO_ENTRY_LABEL_KEY[item])}
                     </button>
                 );
             })}

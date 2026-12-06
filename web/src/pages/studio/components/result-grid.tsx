@@ -8,7 +8,7 @@ import { STUDIO_MODE_LABEL_KEY } from "@/constant/studio/modes";
 import { useConfirmDelete } from "@/hooks/use-confirm-delete";
 import { parseAspectRatio } from "@/lib/media-size";
 import { cn } from "@/lib/utils";
-import { useEcomStudioStore, type StudioResult } from "@/stores/studio/use-ecom-studio-store";
+import { useEcomStudioStore, useStudioMode, type StudioResult } from "@/stores/studio/use-ecom-studio-store";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { usePromptLibraryStore } from "@/stores/use-prompt-library-store";
 
@@ -200,7 +200,7 @@ export function ResultGrid() {
     const confirmDelete = useConfirmDelete();
     const results = useEcomStudioStore((state) => state.results);
     const resultsReady = useEcomStudioStore((state) => state.resultsReady);
-    const mode = useEcomStudioStore((state) => state.mode);
+    const mode = useStudioMode();
     const generating = useEcomStudioStore((state) => state.generating);
     // 骨架卡只认生成开始时的快照：生成中改张数 / 比例不该影响正在跑的这批
     const pendingCount = useEcomStudioStore((state) => state.pendingCount);

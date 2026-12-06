@@ -10,11 +10,12 @@ import { uploadImage } from "@/services/image-storage";
 import { useEcomStudioStore } from "@/stores/studio/use-ecom-studio-store";
 
 /**
- * 图生图的输入图槽位（1–4 张）。
+ * 自由生图的参考图槽位（0–4 张，可选）。
  *
  * 与产品图模式的上传框不是一套：那里只允许一件产品、还要顺带识别，
  * 这里可以是「主体 + 风格参考 + 场景参考」，顺序就是提交顺序，所以要编号、可单张移除。
- * 槽位固定 4 格，没放满时最后一格是添加入口，用户一眼能看出还能加几张。
+ * 槽位固定 4 格，没放满时最后一格是添加入口，用户一眼能看出还能加几张；
+ * 一张都没有时不是错误状态——那是纯文生图，所以计数位显示「可选」而不是「0/4」。
  */
 export function EditInputs() {
     const { t } = useTranslation();
@@ -28,6 +29,8 @@ export function EditInputs() {
     const removeEditInput = useEcomStudioStore((state) => state.removeEditInput);
 
     const remaining = EDIT_INPUT_MAX - inputs.length;
+    // 一张都没有时整行进图：一格 + 三格空白看起来像缺了半页，横条也更明确地说「这里可以放」
+    const empty = inputs.length === 0;
 
     async function acceptFiles(list: FileList | null) {
         const files = Array.from(list ?? []);
@@ -69,9 +72,14 @@ export function EditInputs() {
 
             <div className="mb-1 flex items-center justify-between gap-2">
                 <span className="text-xs font-medium tracking-wide text-muted-foreground">{t("studio.mode.editInputs")}</span>
-                <span className={cn("shrink-0 text-xs tabular-nums", inputs.length >= EDIT_INPUT_MAX ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground/60")}>
-                    {inputs.length}/{EDIT_INPUT_MAX}
-                </span>
+                {/* 0 张时写「可选」：空槽位是正常起点，不是待办事项 */}
+                {inputs.length ? (
+                    <span className={cn("shrink-0 text-xs tabular-nums", inputs.length >= EDIT_INPUT_MAX ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground/60")}>
+                        {inputs.length}/{EDIT_INPUT_MAX}
+                    </span>
+                ) : (
+                    <span className="shrink-0 text-xs text-muted-foreground/60">{t("studio.mode.editOptional")}</span>
+                )}
             </div>
 
             <div className="grid grid-cols-4 gap-2">
@@ -108,7 +116,8 @@ export function EditInputs() {
                             void acceptFiles(event.dataTransfer.files);
                         }}
                         className={cn(
-                            "flex aspect-square flex-col items-center justify-center gap-1 rounded-lg border border-dashed text-muted-foreground transition",
+                            "flex items-center justify-center rounded-lg border border-dashed text-muted-foreground transition",
+                            empty ? "col-span-4 h-[72px] flex-row gap-2" : "aspect-square flex-col gap-1",
                             dragging ? "border-primary bg-primary/5 text-primary" : "border-border hover:border-primary/40 hover:bg-muted/40 hover:text-foreground",
                         )}
                     >
@@ -118,7 +127,7 @@ export function EditInputs() {
                 ) : null}
             </div>
 
-            <p className="mt-1.5 text-xs leading-4 text-muted-foreground">{t("studio.mode.editInputsHint")}</p>
+            <p className="mt-1.5 text-xs leading-4 text-muted-foreground">{t(inputs.length ? "studio.mode.editInputsHint" : "studio.mode.editInputsHintEmpty")}</p>
         </div>
     );
 }

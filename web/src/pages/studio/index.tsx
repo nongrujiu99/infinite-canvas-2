@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { findEcomAngle } from "@/constant/ecom/categories";
-import { STUDIO_MODE_LABEL_KEY } from "@/constant/studio/modes";
+import { STUDIO_ENTRY_LABEL_KEY } from "@/constant/studio/modes";
 import { PageHeader } from "@/components/layout/page-header";
 import { composeFramedProduct } from "@/lib/ecom/frame-compose";
 import { describeSubjectBox, displaySubjectBox } from "@/lib/ecom/framing";
@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import { digestAngleOf } from "@/services/api/ecom";
 import { ECOM_ENDPOINT_LABEL, requestEcomImage, type EcomImageOutput } from "@/services/api/ecom-image";
 import { uploadImage } from "@/services/image-storage";
-import { digestsOf, useEcomStudioStore, type StudioResult } from "@/stores/studio/use-ecom-studio-store";
+import { digestsOf, useEcomStudioStore, useStudioMode, type StudioResult } from "@/stores/studio/use-ecom-studio-store";
 import { isModelChannelConfigured, modelOptionName, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
 import { EditInputs } from "./components/edit-inputs";
@@ -41,8 +41,10 @@ export default function EcomStudioPage() {
     const abortRef = useRef<AbortController | null>(null);
 
     const productImage = useEcomStudioStore((state) => state.productImage);
-    const mode = useEcomStudioStore((state) => state.mode);
-    const setMode = useEcomStudioStore((state) => state.setMode);
+    // 入口只有两个；生成路径由「入口 + 有没有参考图」派生，图数一变自动跟着变
+    const entry = useEcomStudioStore((state) => state.entry);
+    const setEntry = useEcomStudioStore((state) => state.setEntry);
+    const mode = useStudioMode();
     const analysis = useEcomStudioStore((state) => state.analysis);
     const paletteIndex = useEcomStudioStore((state) => state.paletteIndex);
     const anglePolicy = useEcomStudioStore((state) => state.anglePolicy);
@@ -87,14 +89,10 @@ export default function EcomStudioPage() {
     const activeModel = model || config.model || config.imageModel;
     // 凭据挂在渠道上，不是顶层字段：按模型反查渠道才是准确判断
     const channelReady = isModelChannelConfigured(config, activeModel);
-    const isProduct = mode === "product";
+    const isProduct = entry === "product";
     const promptText = promptDraft.trim();
-    // 产品图看产品图 + 配方；文生图只要有提示词；图生图还要 1–4 张输入图
-    const ready = isProduct
-        ? Boolean(productImage && style && channelReady)
-        : mode === "edit"
-          ? Boolean(editInputs.length && promptText && channelReady)
-          : Boolean(promptText && channelReady);
+    // 产品图看产品图 + 配方；自由生图只看提示词——参考图是可选的，没有就是纯文生图
+    const ready = isProduct ? Boolean(productImage && style && channelReady) : Boolean(promptText && channelReady);
 
     const buildRequestConfig = useCallback((): AiConfig => {
         const rawSize = imageSizePresets[scale]?.[ratio] ?? imageSizePresets["2k"]["1:1"];
@@ -118,14 +116,10 @@ export default function EcomStudioPage() {
     );
 
     const handleGenerate = useCallback(async () => {
-        // 产品图要产品图 + 配方，文生图只要提示词，图生图要输入图 + 提示词
+        // 产品图要产品图 + 配方；自由生图要提示词，参考图可有可无
         const productSubject = isProduct && productImage && style ? { image: productImage, style } : null;
         if (isProduct && !productSubject) {
             message.warning(t("studio.generate.missingInput"));
-            return;
-        }
-        if (mode === "edit" && !editInputs.length) {
-            message.warning(t("studio.generate.missingImages"));
             return;
         }
         if (!productSubject && !promptText) {
@@ -177,11 +171,11 @@ export default function EcomStudioPage() {
                   })
                 : promptText;
 
-            // 只有模型支持多图时才把参考图一起提交，否则只发产品图，任何 edit 模型都能用；文生图不带图，图生图把输入图按顺序全发
+            // 只有模型支持多图时才把参考图一起提交，否则只发产品图，任何 edit 模型都能用；自由生图把参考图按顺序全发，没有就是纯文生图
             const referenceImages: ReferenceImage[] = productSubject && withReferenceImage ? references.filter((item) => item.status === "done").map((item) => item.image) : [];
-            const submit: ReferenceImage[] = productSubject ? [composed ? { ...productSubject.image, dataUrl: composed.dataUrl } : productSubject.image, ...referenceImages] : mode === "edit" ? editInputs : [];
+            const submit: ReferenceImage[] = productSubject ? [composed ? { ...productSubject.image, dataUrl: composed.dataUrl } : productSubject.image, ...referenceImages] : editInputs;
 
-            // 结果卡片的身份信息：产品图记配方与机位，文生图记提示词首句，图生图记输入张数
+            // 结果卡片的身份信息：产品图记配方与机位，自由生图按有没有参考图记提示词首句或输入张数
             const snapshot: Pick<StudioResult, "mode" | "label" | "styleId" | "anglePolicy" | "extraPrompt"> = productSubject
                 ? { mode: "product", label: productSubject.style.name, styleId: productSubject.style.id, anglePolicy, extraPrompt: normalizeExtraPrompt(extraPrompt) || undefined }
                 : mode === "edit"
@@ -314,7 +308,7 @@ export default function EcomStudioPage() {
                      * xl 以下竖栏放不下（会把结果墙压到 300px 出头），标题回到顶部、模式变成一条横向分段。
                      */}
                     <PageHeader title={t("navigation.image")} description={t("studio.subtitle")} className="mb-3 shrink-0 xl:hidden" actions={channelChip} />
-                    <ModeSegment mode={mode} onSelect={setMode} className="mb-3 shrink-0 sm:max-w-[18rem] xl:hidden" />
+                    <ModeSegment entry={entry} onSelect={setEntry} className="mb-3 shrink-0 sm:max-w-[14rem] xl:hidden" />
 
                     {/*
                      * 三栏：模式竖栏（xl 以上）｜控制区（自己滚动，生成条常驻底部）｜结果墙。
@@ -323,8 +317,8 @@ export default function EcomStudioPage() {
                      */}
                     <div className="grid min-h-0 gap-3 lg:flex-1 lg:grid-cols-[minmax(0,34rem)_minmax(0,1fr)] xl:grid-cols-[8.5rem_minmax(0,32rem)_minmax(0,1fr)]">
                         <ModeRail
-                            mode={mode}
-                            onSelect={setMode}
+                            entry={entry}
+                            onSelect={setEntry}
                             channelReady={channelReady}
                             modelName={modelOptionName(activeModel)}
                             subtitle={t("studio.subtitle")}
@@ -354,23 +348,16 @@ export default function EcomStudioPage() {
                                     </div>
                                 ) : (
                                     /*
-                                     * 文生图/图生图：表单还没接上，先给出输入区占位 + 共用的输出参数，
-                                     * 让用户可以先把比例/张数/分辨率/模型调好；生成按钮此时保持禁用。
-                                     */
-                                    /*
-                                     * 文生图只有提示词；图生图先把输入图排好，再写改动要求。
-                                     * 两者共用同一段提示词草稿与输出参数。
+                                     * 自由生图：参考图可选，0 张就是纯文生图，1–4 张就是图生图。
+                                     * 两者共用同一段提示词草稿与输出参数，所以不再分成两个入口；
+                                     * 要让模型改哪张、改什么，由槽位与提示词两处直接表达。
                                      */
                                     <div className="flex flex-col divide-y divide-border">
-                                        <StudioSection index="01" title={t(STUDIO_MODE_LABEL_KEY[mode])}>
-                                            {mode === "edit" ? (
-                                                <div className="space-y-2.5">
-                                                    <EditInputs />
-                                                    <PromptField variant="edit" />
-                                                </div>
-                                            ) : (
+                                        <StudioSection index="01" title={t(STUDIO_ENTRY_LABEL_KEY[entry])}>
+                                            <div className="space-y-2.5">
+                                                <EditInputs />
                                                 <PromptField />
-                                            )}
+                                            </div>
                                         </StudioSection>
                                         <StudioSection index="02" title={t("studio.settings.outputTitle")}>
                                             <OutputSettings config={config} onModelChange={setModel} />

@@ -169,7 +169,7 @@ persist 升 v5：v4 先给老结果补 `mode: "product"` 与 `label`（取原配
 
 ### 命名改动的影响面
 
-全仓「生图工作台」曾出现 58 处、11 个文件，但**用户可见的只有 7 处**，都在 `i18n/locales/zh-CN.ts`（`imageWorkbench.title/busy/source/unsupportedAsset`、模板空态提示、`navigation.image`、WebDAV 同步域名 `imageWorkbench`）；其余是代码注释、CHANGELOG 历史条目与 docs 的既有验收记录，按历史叙述保留旧称。英文侧一直是 `Image Studio`，无需改动。
+全仓「生图工作台」曾出现 58 处、11 个文件，但**用户可见的只有 2 处**：`navigation.image`（顶部导航 + 页头/竖栏标题）与提示词库空态里那句「或生图工作台的结果卡片上点…」；`imageWorkbench.*`（title/busy/source/unsupportedAsset）和同步域名 `imageWorkbench` 这 5 处当前没有任何组件引用，是早先独立页面留下的死键——顺手一起改了名，但它们不会显示。其余是代码注释、CHANGELOG 历史条目与 docs 的既有验收记录，按历史叙述保留旧称。英文侧一直是 `Image Studio`，无需改动。
 
 处理口径：
 

@@ -1,9 +1,10 @@
 import { App, InputNumber, Select, Switch, Tooltip } from "antd";
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ModelPicker } from "@/components/model-picker";
 import { imageEditModels, supportsImageEditModel } from "@/lib/canvas/image-edit-preferences";
+import { supportsTransparentBackground } from "@/lib/image-model-capabilities";
 import { adaptMediaSizeToModel, imageSizePresets, mediaRatioOptionsForModel, mediaScaleOptionsForModel, parsePixelSize } from "@/lib/media-size";
 import { useEcomStudioStore } from "@/stores/studio/use-ecom-studio-store";
 import { modelOptionName, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
@@ -153,6 +154,26 @@ export function OutputSettings({ config, onModelChange }: { config: AiConfig; on
     const inputCount = useEcomStudioStore((state) => state.editInputs.length);
     const activeModel = model || config.model || config.imageModel;
 
+    /*
+     * 透明底只有 GPT Image 系列认这个参数：其它模型照发也不会真的剔背景，
+     * 所以开关跟着模型走——不支持的模型上直接置灰，而不是让用户以为拿到了透明图。
+     */
+    const transparentSupported = supportsTransparentBackground(activeModel);
+    const transparentNotified = useRef(false);
+
+    // 切到不支持的模型时把开关关掉：留着 true 只会在摘要里继续写「透明底」
+    useEffect(() => {
+        if (transparentSupported) {
+            transparentNotified.current = false;
+            return;
+        }
+        if (!transparentBackground) return;
+        setTransparentBackground(false);
+        if (transparentNotified.current) return;
+        transparentNotified.current = true;
+        message.info(t("studio.settings.transparentOff"));
+    }, [message, setTransparentBackground, t, transparentBackground, transparentSupported]);
+
     // 只有自由生图且有参考图时才是在改图；产品图的模型由 StudioSettings 那边管
     const requireEdit = entry === "free" && inputCount > 0;
     const editModels = useMemo(() => (requireEdit ? imageEditModels(config, "reference", inputCount) : []), [config, inputCount, requireEdit]);
@@ -176,11 +197,19 @@ export function OutputSettings({ config, onModelChange }: { config: AiConfig; on
                     {/* 行高钉死 16px：开关与旁边的标签同高，整行的基线才和比例/张数/分辨率齐平（否则模型框会被顶低 4px） */}
                     <div className="mb-1 flex h-4 items-center justify-between gap-2">
                         <span className={[FIELD_LABEL, "mb-0 leading-4"].join(" ")}>{t("studio.settings.model")}</span>
-                        {/* 透明背景：与画布同一个开关语义；四个字塞不进标签行，全文进悬停提示 */}
-                        <Tooltip title={t("studio.settings.transparentHint")} mouseEnterDelay={0.4}>
-                            <span className="flex h-4 shrink-0 cursor-help items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+                        {/* 透明背景：与画布同一个开关语义；四个字塞不进标签行，全文进悬停提示。当前模型不支持时置灰并说明原因 */}
+                        <Tooltip
+                            title={transparentSupported ? t("studio.settings.transparentHint") : t("studio.settings.transparentUnsupported")}
+                            mouseEnterDelay={0.4}
+                        >
+                            <span
+                                className={[
+                                    "flex h-4 shrink-0 cursor-help items-center gap-1.5 text-xs leading-4 text-muted-foreground",
+                                    transparentSupported ? "" : "opacity-50",
+                                ].join(" ")}
+                            >
                                 {t("studio.settings.transparent")}
-                                <Switch size="small" checked={transparentBackground} onChange={setTransparentBackground} />
+                                <Switch size="small" disabled={!transparentSupported} checked={transparentSupported && transparentBackground} onChange={setTransparentBackground} />
                             </span>
                         </Tooltip>
                     </div>

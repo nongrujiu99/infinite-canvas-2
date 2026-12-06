@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import { OptionPill } from "@/components/settings-panel-primitives";
 import { type CanvasTheme } from "@/lib/canvas-theme";
+import { supportsTransparentBackground } from "@/lib/image-model-capabilities";
 import { computeMediaSize, inferMediaRatio, inferMediaScale, mediaRatioOptions, mediaRatioOptionsForModel, mediaScaleOptions, readMediaDimensions } from "@/lib/media-size";
 import { resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 
@@ -36,7 +37,10 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
  const quality = config.quality || "auto";
  const count = Math.max(1, Math.min(maxCount, Math.floor(Math.abs(Number(config.count)) || 1)));
  const activeSize = config.size || "auto";
- const transparentBackground = config.background === "transparent";
+ const activeImageModel = config.model || config.imageModel;
+ // 透明底依赖模型能力：非 GPT Image 系列一律置灰，避免界面承诺交付不了的结果
+ const transparentSupported = supportsTransparentBackground(activeImageModel);
+ const transparentBackground = transparentSupported && config.background === "transparent";
  const selectedScale = inferMediaScale(activeSize);
  const selectedRatio = inferMediaRatio(activeSize);
  const ratioOptions = mediaRatioOptionsForModel(config.model || config.imageModel, resolveModelChannel(config, config.model || config.imageModel).apiFormat);
@@ -123,11 +127,11 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
  <div className="space-y-0.5">
  <SettingTitle color={theme.node.muted}>{t("settingsPanels.image.transparent")}</SettingTitle>
  <div className="text-xs" style={{ color: theme.node.muted, opacity: 0.75 }}>
- {t("settingsPanels.image.transparentHint")}
+ {t(transparentSupported ? "settingsPanels.image.transparentHint" : "settingsPanels.image.transparentUnsupported")}
  </div>
  </div>
  <span onMouseDown={(event) => event.stopPropagation()}>
- <Switch size="small" checked={transparentBackground} onChange={(checked) => onConfigChange("background", checked ? "transparent" : "")} />
+ <Switch size="small" disabled={!transparentSupported} checked={transparentBackground} onChange={(checked) => onConfigChange("background", checked ? "transparent" : "")} />
  </span>
  </div>
  <div className="space-y-2.5">

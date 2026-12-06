@@ -12,6 +12,7 @@ import { describeSubjectBox, displaySubjectBox } from "@/lib/ecom/framing";
 import { buildEcomPrompt, normalizeExtraPrompt } from "@/lib/ecom/prompt-builder";
 import { paletteOf, pickPaletteForProduct } from "@/lib/ecom/style-match";
 import { useEcomStyle } from "@/lib/ecom/use-style";
+import { imageHasAlphaChannel } from "@/lib/image-mime";
 import { adaptMediaSizeToModel, imageSizePresets, parsePixelSize } from "@/lib/media-size";
 import { cn } from "@/lib/utils";
 import { digestAngleOf } from "@/services/api/ecom";
@@ -185,9 +186,18 @@ export default function EcomStudioPage() {
             /*
              * 每出一张就落库，而不是等整批结束：
              * 串行多张（Gemini 等）时用户能逐张看到结果，中途按停止也不会把已经出的图一起丢掉。
+             *
+             * 顺手核对透明底：模型声明支持不等于渠道真给 alpha。请求了 transparent 却拿回
+             * 无 alpha 的 PNG 时记一笔，整批结束后补一句提示——不能一边显示「透明底」一边给白底。
              */
+            let opaqueTransparentResults = 0;
             const stamp = async (image: EcomImageOutput) => {
                 const uploaded = await uploadImage(image.dataUrl);
+                /*
+                 * 核对透明底时看落库后的 blob，而不是 `image.dataUrl`：
+                 * 中转站在响应里给的是 http 地址（不是 base64 data URL），本地没有字节可读。
+                 */
+                if (!isProduct && transparentBackground && (await imageHasAlphaChannel(uploaded.url)) === false) opaqueTransparentResults += 1;
                 addResults([
                     {
                         id: nanoid(),
@@ -212,8 +222,15 @@ export default function EcomStudioPage() {
             const { images, endpoint, failed, canceled } = await requestEcomImage(buildRequestConfig(), prompt, submit, { signal: controller.signal, onImage: stamp });
             setLastEndpoint(ECOM_ENDPOINT_LABEL[endpoint]);
             if (!images.length) throw new Error(t("studio.generate.emptyResult"));
+            /*
+             * 两条交付提示都落在结果区常驻，而不是弹一下就没的 toast：
+             * 少几张、透明底没兑现，都是用户回头核对结果时才看得见的事。
+             */
+            const notices: string[] = [];
             // 要了 N 张只出了 M 张：结果照常保留，但要明确告诉用户少的是哪几张
-            if (failed > 0) setGenerateNotice(t("studio.generate.partial", { count: failed }));
+            if (failed > 0) notices.push(t("studio.generate.partial", { count: failed }));
+            if (opaqueTransparentResults > 0) notices.push(t("studio.generate.transparentMissing"));
+            if (notices.length) setGenerateNotice(notices.join(" "));
             if (canceled) message.info(t("studio.generate.canceledKept", { count: images.length }));
         } catch (error) {
             const aborted = controller.signal.aborted;

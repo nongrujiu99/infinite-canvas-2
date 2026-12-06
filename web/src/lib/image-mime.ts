@@ -54,6 +54,36 @@ export function sniffImageMimeType(base64: string): string | null {
 }
 
 /**
+ * PNG 是否真的带 alpha 通道（IHDR 的 colorType 4 / 6）。
+ *
+ * 用来核对透明底：请求里写了 `background: "transparent"`，但中转渠道有可能把结果
+ * 重新编码成 RGB PNG——那时候 UI 再显示「透明底」就是错的。只看文件头，不解码像素。
+ * 不是 PNG（JPEG / WebP…）或头部不完整时返回 null，表示「判断不了」，调用方不要据此下结论。
+ */
+function alphaFromPngHead(bytes: Uint8Array): boolean | null {
+    if (bytes.length < 26) return null;
+    // PNG 头：8 字节签名 + 4 字节长度 + "IHDR"，随后宽 4 / 高 4 / 位深 1 / 颜色类型 1（第 25 字节）
+    if (!startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return null;
+    const colorType = bytes[25];
+    return colorType === 4 || colorType === 6;
+}
+
+/**
+ * 同上，输入是任意图片地址（blob: / data: / http:）。
+ *
+ * 结果图的 `dataUrl` 在中转站走 URL 分支时是 http 地址，拿不到本地字节；
+ * 落库后的 blob URL 才是本地可读的，所以调用方应传 `uploadImage()` 返回的 url。
+ */
+export async function imageHasAlphaChannel(url: string): Promise<boolean | null> {
+    try {
+        const blob = await (await fetch(url)).blob();
+        return alphaFromPngHead(new Uint8Array(await blob.slice(0, 40).arrayBuffer()));
+    } catch {
+        return null;
+    }
+}
+
+/**
  * 把可能不合法的 MIME 纠正为 Gemini 接受的图片类型：
  * 已是 image/* 的原样返回（并把历史遗留的 image/jpg 规范成 image/jpeg），
  * 其余（application/octet-stream、空值、text/plain…）按文件头嗅探，认不出则按 PNG 处理。

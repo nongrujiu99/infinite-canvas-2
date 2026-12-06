@@ -17,6 +17,7 @@ import { CanvasConfigComposer } from "./canvas-config-composer";
 import { PromptLibraryModal } from "./prompt-library-modal";
 import type { NodeGenerationInput } from "./canvas-node-generation";
 import { imageEditModels, supportsImageEditModel } from "@/lib/canvas/image-edit-preferences";
+import { supportsTransparentBackground } from "@/lib/image-model-capabilities";
 
 type CanvasConfigNodePanelProps = {
  node: CanvasNodeData;
@@ -328,6 +329,8 @@ function CompactGenerationSettings({ mode, config, settings, onChange }: { mode:
  const scale = inferMediaScale(config.size || "auto");
  const ratio = inferMediaRatio(config.size || "auto");
  const apiFormat = resolveModelChannel(config, config.model).apiFormat;
+ // 透明底只有 GPT Image 系列认这个参数，其余模型置灰并说明
+ const transparentSupported = supportsTransparentBackground(config.model);
  const ratioOptions = mediaRatioOptionsForModel(config.model, apiFormat);
  const scaleOptions = mediaScaleOptionsForModel(config.model, apiFormat);
  const dimensions = readMediaDimensions(config.size || "auto", scale, ratio);
@@ -340,7 +343,7 @@ function CompactGenerationSettings({ mode, config, settings, onChange }: { mode:
  <CompactField label={t("settingsPanels.image.pixels")}><div className="canvas-parameter-value" title={pixelSize}>{pixelSize}</div></CompactField>
  <CompactField label={t("settingsPanels.image.count")}><Select size="small" className={fieldClass} value={imageCount} options={[1, 2, 3, 4].map((value) => ({ value, label: String(value) }))} onChange={(count) => onChange({ count })} /></CompactField>
  <CompactField label={t("settingsPanels.image.quality")}><Select size="small" className={fieldClass} value={config.quality || "auto"} options={["auto", "high", "medium", "low"].map((value) => ({ value, label: t(`settingsPanels.common.${value}`) }))} onChange={(quality) => onChange({ quality })} /></CompactField>
- <CompactField label={t("settingsPanels.image.transparent")}><div className="flex h-6 items-center"><Switch size="small" checked={config.background === "transparent"} onChange={(checked) => onChange({ background: checked ? "transparent" : "" })} /></div></CompactField>
+ <CompactField label={t("settingsPanels.image.transparent")}><div className="flex h-6 items-center" title={transparentSupported ? t("settingsPanels.image.transparentHint") : t("settingsPanels.image.transparentUnsupported")}><Switch size="small" disabled={!transparentSupported} checked={transparentSupported && config.background === "transparent"} onChange={(checked) => onChange({ background: checked ? "transparent" : "" })} /></div></CompactField>
  </div>;
  }
  if (mode === "video") {

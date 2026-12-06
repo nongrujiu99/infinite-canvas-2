@@ -14,6 +14,7 @@ import { uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
 import { readImageMeta } from "@/lib/image-utils";
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
+import { buildReverseSystemPrompt, normalizeReverseLanguage, resolveReversePrompt } from "@/lib/reverse-instruction";
 import { computeMediaSize, inferMediaRatio, inferMediaScale, parsePixelSize } from "@/lib/media-size";
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useAssetStore } from "@/stores/use-asset-store";
@@ -34,7 +35,7 @@ import { CanvasNodeCropDialog, type CanvasImageCropRect } from "@/components/can
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "@/components/canvas/canvas-node-mask-edit-dialog";
 import { CanvasNodeSplitDialog, type CanvasImageSplitParams } from "@/components/canvas/canvas-node-split-dialog";
 import { CanvasNodeResizeDialog, type CanvasResizeMode, type CanvasSuperResolvePayload } from "@/components/canvas/canvas-node-resize-dialog";
-import { buildNodeGenerationContext, buildNodeGenerationInputs, buildNodeResponseMessages, hydrateNodeGenerationContext, type NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
+import { buildNodeGenerationContext, buildNodeGenerationInputs, buildNodeResponseMessages, buildReverseResponseMessages, hydrateNodeGenerationContext, type NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
 import { CanvasSelectionToolbar } from "@/components/canvas/canvas-selection-toolbar";
 import { InfiniteCanvas } from "@/components/canvas/infinite-canvas";
 import { Minimap } from "@/components/canvas/canvas-mini-map";
@@ -1897,8 +1898,8 @@ function InfiniteCanvasPage() {
  const centerY = anchor.position.y + anchor.height / 2;
  const resultNode = {
  ...createCanvasNode(CanvasNodeType.Text, { x: anchor.position.x + anchor.width + gap + textSpec.width / 2, y: centerY }, {
- prompt: t("canvas.projectPage.reversePreset"),
- status: NODE_STATUS_IDLE,
+                    prompt: resolveReversePrompt(effectiveConfig, t("canvas.projectPage.reversePreset")),
+                    status: NODE_STATUS_IDLE,
  fontSize: 14,
  reverseSourceImageId: source.id,
  }),
@@ -1911,10 +1912,10 @@ function InfiniteCanvasPage() {
  setDialogNodeId(resultNode.id);
  setActiveOperationNodeId(null);
  // 节点要先进 nodesRef 才能被生成流程读到，所以挂到下一次渲染后再触发
- pendingReverseRunRef.current.add(resultNode.id);
- },
- [t],
- );
+                pendingReverseRunRef.current.add(resultNode.id);
+            },
+            [effectiveConfig, t],
+        );
 
  // 反推结果点一下就接出图：建一个生图配置节点，把提示词和原图都连进去，省掉复制粘贴
  const usePromptAsGeneration = useCallback(
@@ -2022,10 +2023,13 @@ function InfiniteCanvasPage() {
  }
  pendingReverseRunRef.current.add(node.id);
  },
- [message, reverseInstructionNode, t],
- );
+        [message, reverseInstructionNode, t],
+    );
 
- const startImageOperationFromContext = useCallback((source: CanvasNodeData, kind: CanvasOperationKind) => {
+    // "恢复默认"取的是当前全局指令；节点自己存的值不动
+    const reverseDefaultPrompt = resolveReversePrompt(effectiveConfig, t("canvas.projectPage.reversePreset"));
+
+    const startImageOperationFromContext = useCallback((source: CanvasNodeData, kind: CanvasOperationKind) => {
  setContextMenu(null);
  if (kind === "reversePrompt") {
  createReversePromptFlow(source, source);
@@ -3188,14 +3192,23 @@ function InfiniteCanvasPage() {
  setSelectedConnectionId(null);
  setDialogNodeId(nodeId);
 
- const controller = rootId === nodeId ? runController : startGenerationRequest(rootId, nodeId, nodeId, runController);
- const results = await Promise.all(
+    const controller = rootId === nodeId ? runController : startGenerationRequest(rootId, nodeId, nodeId, runController);
+    /*
+     * 反推复用同一套消息组装，但 system 要换成「全局系统提示词 + 语言约束」，
+     * 并把 config 里那份 systemPrompt 清空再交给请求层：否则请求层会再插一条，
+     * 两条 system 在部分兼容端点上只有第一条生效，语言约束会静默失效。
+     */
+    const reverseTextSystem = buildReverseSystemPrompt(effectiveConfig.systemPrompt, normalizeReverseLanguage(effectiveConfig.reverseLanguage));
+    const isReverseTextRun = isReverseResultNode || Boolean(reusedReverseSource);
+    const results = await Promise.all(
  textIds.map(async (textId): Promise<CanvasNodeText | null> => {
  let streamed = "";
  try {
- const answer = await requestImageQuestion(
- generationConfig,
- buildNodeResponseMessages({ ...generationContext, prompt: effectivePrompt }),
+                const answer = await requestImageQuestion(
+                    isReverseTextRun ? { ...generationConfig, systemPrompt: "" } : generationConfig,
+                    isReverseTextRun
+                        ? buildReverseResponseMessages({ ...generationContext, prompt: effectivePrompt }, reverseTextSystem)
+                        : buildNodeResponseMessages({ ...generationContext, prompt: effectivePrompt }),
  (text) => {
  streamed = text;
  setNodes((prev) =>
@@ -3408,12 +3421,16 @@ function InfiniteCanvasPage() {
  let receivedPaidResult = false;
 
  try {
- if (node.type === CanvasNodeType.Text) {
- if (!context) return;
- let streamed = "";
- const answer = await requestImageQuestion(
- generationConfig,
- buildNodeResponseMessages({ ...context, prompt }),
+        if (node.type === CanvasNodeType.Text) {
+            if (!context) return;
+            let streamed = "";
+            // 重试反推节点同样是「按指令重新反推」，system 与主流程一致
+            const isReverseRetry = Boolean(node.metadata?.reverseSourceImageId);
+            const answer = await requestImageQuestion(
+                isReverseRetry ? { ...generationConfig, systemPrompt: "" } : generationConfig,
+                isReverseRetry
+                    ? buildReverseResponseMessages({ ...context, prompt }, buildReverseSystemPrompt(effectiveConfig.systemPrompt, normalizeReverseLanguage(effectiveConfig.reverseLanguage)))
+                    : buildNodeResponseMessages({ ...context, prompt }),
  (text) => {
  streamed = text;
  setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, type: CanvasNodeType.Text, metadata: { ...item.metadata, content: text, status: NODE_STATUS_LOADING } } : item)));
@@ -4002,8 +4019,8 @@ function InfiniteCanvasPage() {
  />
  <ReverseInstructionDialog
   open={Boolean(reverseInstructionNode)}
-  value={reverseInstructionNode?.metadata?.prompt || t("canvas.projectPage.reversePreset")}
-  defaultPrompt={t("canvas.projectPage.reversePreset")}
+                value={reverseInstructionNode?.metadata?.prompt || reverseDefaultPrompt}
+                defaultPrompt={reverseDefaultPrompt}
   onSave={saveReverseInstruction}
   onClose={() => setReverseInstructionNode(null)}
  />

@@ -1,6 +1,8 @@
 import { resolveModelForCapability, type AiConfig } from "@/stores/use-config-store";
 import { STUDIO_PROMPT_MAX } from "@/constant/studio/prompt";
+import i18n from "@/i18n";
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
+import { buildReverseSystemPrompt, normalizeReverseLanguage, resolveReversePrompt } from "@/lib/reverse-instruction";
 import { imageToDataUrl } from "@/services/image-storage";
 import type { ReferenceImage } from "@/types/image";
 import { requestImageQuestion, type AiTextMessage } from "./image";
@@ -99,4 +101,52 @@ export async function optimizeStudioPrompt(config: AiConfig, input: StudioPrompt
     const optimized = cleanOutput(raw).slice(0, STUDIO_PROMPT_MAX);
     if (!optimized) throw new Error("prompt optimization: empty result");
     return optimized;
+}
+
+const REVERSE_TIMEOUT_MS = 60_000;
+
+export type StudioPromptReverseInput = {
+    /** 要反推的那一张，单图。 */
+    image: ReferenceImage;
+    signal?: AbortSignal;
+};
+
+/**
+ * 从一张参考图反推提示词。
+ *
+ * 指令正文与画布反推共用同一份全局设置（`配置 → 偏好设置 → 反推指令`，留空用界面语言的默认文案），
+ * 语言约束也走同一套 system 拼装——用户在一个地方改，两条业务一起变。
+ *
+ * 只做单图：多图合并成一条会丢掉「哪一句指哪张」，要反推多张就分别来。
+ * systemPrompt 在这里清空，避免请求层再插一条 system（见 `buildReverseSystemPrompt` 的注释）。
+ */
+export async function reverseStudioPrompt(config: AiConfig, input: StudioPromptReverseInput): Promise<string> {
+    const dataUrl = await imageToDataUrl(input.image);
+    if (!dataUrl) throw new Error("reverse prompt: unreadable image");
+
+    const instruction = resolveReversePrompt(config, i18n.t("canvas.projectPage.reversePreset"));
+    const system = buildReverseSystemPrompt(config.systemPrompt, normalizeReverseLanguage(config.reverseLanguage));
+    const messages: AiTextMessage[] = [
+        ...(system ? [{ role: "system" as const, content: system }] : []),
+        {
+            role: "user",
+            content: [
+                { type: "text" as const, text: instruction },
+                { type: "image_url" as const, image_url: { url: dataUrl } },
+            ],
+        },
+    ];
+
+    const requestConfig: AiConfig = { ...config, model: resolveModelForCapability(config, undefined, "text"), systemPrompt: "" };
+    const { signal, cleanup } = withTimeout(input.signal, REVERSE_TIMEOUT_MS);
+    let raw = "";
+    try {
+        raw = await requestImageQuestion(requestConfig, messages, () => {}, { signal });
+    } finally {
+        cleanup();
+    }
+
+    const prompt = cleanOutput(raw).slice(0, STUDIO_PROMPT_MAX);
+    if (!prompt) throw new Error("reverse prompt: empty result");
+    return prompt;
 }

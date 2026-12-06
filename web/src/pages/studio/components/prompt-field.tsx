@@ -46,8 +46,12 @@ export function PromptField() {
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
 
     const [optimizing, setOptimizing] = useState(false);
-    /** 优化前的原文：按钮只在优化过之后出现，点一下还原，不覆盖就不给撤销 */
-    const [optimizeUndo, setOptimizeUndo] = useState<string>();
+    /**
+     * 正文的还原点。优化与反推共用这一个槽位（见 store 的 `StudioPromptUndo`）：
+     * 反推发生在参考图槽位那边，所以还原点必须放在 store 里，两个组件才看得见同一份。
+     */
+    const promptUndo = useEcomStudioStore((state) => state.promptUndo);
+    const setPromptUndo = useEcomStudioStore((state) => state.setPromptUndo);
     const abortRef = useRef<AbortController | null>(null);
     const [libraryOpen, setLibraryOpen] = useState(false);
     useEffect(() => () => abortRef.current?.abort(), []);
@@ -80,8 +84,9 @@ export function PromptField() {
         try {
             const optimized = await optimizeStudioPrompt(config, { prompt: source, references: editInputs, signal: controller.signal });
             if (controller.signal.aborted) return;
-            setOptimizeUndo(source);
+            // 先写正文再挂还原点：setPrompt 会清空旧槽位，顺序反了撤销按钮就不出现
             setPrompt(optimized);
+            setPromptUndo({ kind: "optimize", prompt: source });
             message.success(t("studio.mode.optimizeDone"), 6);
         } catch (error) {
             if (controller.signal.aborted) return;
@@ -90,12 +95,13 @@ export function PromptField() {
             if (abortRef.current === controller) abortRef.current = null;
             setOptimizing(false);
         }
-    }, [config, editInputs, isAiConfigReady, message, openConfigDialog, optimizing, prompt, setPrompt, t]);
+    }, [config, editInputs, isAiConfigReady, message, openConfigDialog, optimizing, prompt, setPrompt, setPromptUndo, t]);
 
-    const undoOptimize = () => {
-        if (optimizeUndo === undefined) return;
-        setPrompt(optimizeUndo);
-        setOptimizeUndo(undefined);
+    const undoPromptEdit = () => {
+        if (!promptUndo) return;
+        // 先清槽再写正文：setPrompt 也会清，这里把意图写明，避免以后误以为可以省掉
+        setPromptUndo(undefined);
+        setPrompt(promptUndo.prompt);
     };
 
     /**
@@ -108,14 +114,9 @@ export function PromptField() {
             setLibraryOpen(false);
             const merged = prompt.trim() ? `${prompt.trim()}\n${text}` : text;
             // 输入框有硬上限，插进来超了会被静默截掉尾巴，不如当场截断并说明
-            if (merged.length > STUDIO_PROMPT_MAX) {
-                setPrompt(merged.slice(0, STUDIO_PROMPT_MAX));
-                message.info(t("studio.mode.libraryTruncated", { max: STUDIO_PROMPT_MAX }));
-            } else {
-                setPrompt(merged);
-            }
-            // 正文已被改写，旧的「撤销优化」还原点对不上新内容，收起避免一键退回旧文案
-            setOptimizeUndo(undefined);
+            // 正文已被改写，旧的还原点对不上新内容，setPrompt 会顺手清掉，这里不必再处理
+            setPrompt(merged.length > STUDIO_PROMPT_MAX ? merged.slice(0, STUDIO_PROMPT_MAX) : merged);
+            if (merged.length > STUDIO_PROMPT_MAX) message.info(t("studio.mode.libraryTruncated", { max: STUDIO_PROMPT_MAX }));
         },
         [message, prompt, setPrompt, t],
     );
@@ -153,10 +154,10 @@ export function PromptField() {
                         {t("canvas.promptLibrary.title")}
                     </button>
                     <div className="flex min-w-0 items-center justify-end gap-2">
-                        {optimizeUndo !== undefined ? (
-                            <button type="button" onClick={undoOptimize} className="inline-flex h-5 items-center gap-1 rounded-sm px-1 text-xs text-primary transition hover:bg-primary/10">
+                        {promptUndo ? (
+                            <button type="button" onClick={undoPromptEdit} className="inline-flex h-5 items-center gap-1 rounded-sm px-1 text-xs text-primary transition hover:bg-primary/10">
                                 <Undo2 className="size-3" />
-                                {t("studio.mode.optimizeUndo")}
+                                {promptUndo.kind === "reverse" ? t("studio.mode.reverseUndo") : t("studio.mode.optimizeUndo")}
                             </button>
                         ) : null}
                         <button

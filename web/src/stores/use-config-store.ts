@@ -4,6 +4,7 @@ import { persist } from "zustand/middleware";
 import { nanoid } from "nanoid";
 
 import i18n from "@/i18n";
+import type { ReverseLanguage } from "@/lib/reverse-instruction";
 
 export type ApiCallFormat = "openai" | "gemini" | "vertex";
 export type ModelCapability = "image" | "video" | "text" | "audio";
@@ -45,6 +46,15 @@ export type AiConfig = {
     videoWatermark: string;
     videoMode: string;
     systemPrompt: string;
+    /**
+     * 全局反推指令。留空表示跟随界面语言的默认文案。
+     *
+     * 画布的「图片 → 文本」与图像工作台的「参考图反推」共用这一份；
+     * 节点自己改过的指令存在节点 metadata.prompt 里，是创建当时的快照，不随这里变。
+     */
+    reversePrompt?: string;
+    /** 反推输出语言；auto 表示不额外约束（模型跟着图与指令自己判断）。 */
+    reverseLanguage?: ReverseLanguage;
     reasoningEffort: ReasoningEffort;
     models: string[];
     quality: string;
@@ -118,6 +128,8 @@ export const defaultConfig: AiConfig = {
     videoWatermark: "false",
     videoMode: "frames",
     systemPrompt: "",
+    reversePrompt: "",
+    reverseLanguage: "auto",
     reasoningEffort: "auto",
     models: ["default::gpt-image-2", "default::grok-imagine-video", "default::gpt-5.5", "default::gpt-4o-mini-tts"],
     quality: "high",

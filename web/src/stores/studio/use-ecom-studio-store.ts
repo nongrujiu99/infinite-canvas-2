@@ -34,6 +34,19 @@ export type StudioMode = "product" | "text" | "edit";
  */
 export type StudioEntry = "product" | "free";
 
+/**
+ * 提示词正文的上一次快照，用来撤销。
+ *
+ * 优化与反推共用同一个槽位：改正文的动作只有这两种，后发生的覆盖先发生的——
+ * 分成两个槽会出现「撤销反推」把文本退回到更早的「优化前」这种错位。
+ * `kind` 决定按钮文案，`imageId` 让反推的撤销条能说清取自哪张图。
+ */
+export type StudioPromptUndo = {
+    kind: "optimize" | "reverse";
+    prompt: string;
+    imageId?: string;
+};
+
 /** 一次生成产出的单张图，prompt 快照保证后续改风格不影响历史。 */
 export type StudioResult = {
     id: string;
@@ -146,6 +159,14 @@ type EcomStudioStore = {
      * 跟着偏好一起存盘，刷新或切回产品图再切回来都还在；产品图模式不读也不发它。
      */
     prompt: string;
+    /**
+     * 正文的上一次快照（优化或反推之前）。
+     *
+     * 任何一次改写正文（手输、优化、反推、取提示词库）都会把它清掉：留着的话，
+     * 「撤销」会把用户后来手改的内容一起回退到很久以前的那一版。
+     * 所以改写方的顺序是「先写正文、再挂还原点」，见 `setPrompt`。
+     */
+    promptUndo?: StudioPromptUndo;
     model: string;
     /** 识别（看图拆解）用的多模态模型，空表示按 text 能力自动取。 */
     visionModel: string;
@@ -202,6 +223,7 @@ type EcomStudioStore = {
     setShowRiser: (value: boolean) => void;
     setTransparentBackground: (value: boolean) => void;
     setPrompt: (text: string) => void;
+    setPromptUndo: (value?: StudioPromptUndo) => void;
     setModel: (model: string) => void;
     setVisionModel: (model: string) => void;
 
@@ -370,7 +392,9 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             setWithReferenceImage: (value) => set({ withReferenceImage: value }),
             setShowRiser: (value) => set({ showRiser: value }),
             setTransparentBackground: (value) => set({ transparentBackground: value }),
-            setPrompt: (text) => set({ prompt: text.slice(0, STUDIO_PROMPT_MAX) }),
+            // 改正文一律作废旧的还原点；优化 / 反推自己也是先 setPrompt 再 setPromptUndo
+            setPrompt: (text) => set({ prompt: text.slice(0, STUDIO_PROMPT_MAX), promptUndo: undefined }),
+            setPromptUndo: (promptUndo) => set({ promptUndo }),
             setModel: (model) => set({ model }),
             setVisionModel: (visionModel) => set({ visionModel }),
 
@@ -410,6 +434,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                     targetAngle: undefined,
                     // 提示词属于本次内容，换一单就清空；输出参数与配方偏好保留
                     prompt: "",
+                    promptUndo: undefined,
                     // 风格与截面偏好保留，换产品时不用重选
                     anglePolicy: get().anglePolicy,
                     styleId: get().styleId,

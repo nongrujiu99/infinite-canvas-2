@@ -5,15 +5,22 @@ import { useTranslation } from "react-i18next";
 
 import { ChannelEditorInline } from "@/components/layout/channel-editor-drawer";
 import { ConfigLocalStorage } from "@/components/layout/config-local-storage";
+import { normalizeReverseLanguage, REVERSE_LANGUAGE_OPTIONS, type ReverseLanguage } from "@/lib/reverse-instruction";
 import { exportAppConfig, importAppConfig } from "@/services/config-file";
 import { createModelChannel, modelOptionLabel, modelOptionsFromChannels, normalizeModelOptionValue, selectableModelsByCapability, useConfigStore, type AiConfig, type ApiCallFormat, type ConfigTabKey, type ModelCapability, type ModelChannel } from "@/stores/use-config-store";
 
 const MODEL_FIELDS: Array<{ key: "imageModel" | "videoModel" | "textModel" | "audioModel"; capability: ModelCapability; labelKey: string }> = [
- { key: "imageModel", capability: "image", labelKey: "config.preferences.defaultImageModel" },
- { key: "videoModel", capability: "video", labelKey: "config.preferences.defaultVideoModel" },
- { key: "textModel", capability: "text", labelKey: "config.preferences.defaultTextModel" },
- { key: "audioModel", capability: "audio", labelKey: "config.preferences.defaultAudioModel" },
+    { key: "imageModel", capability: "image", labelKey: "config.preferences.defaultImageModel" },
+    { key: "videoModel", capability: "video", labelKey: "config.preferences.defaultVideoModel" },
+    { key: "textModel", capability: "text", labelKey: "config.preferences.defaultTextModel" },
+    { key: "audioModel", capability: "audio", labelKey: "config.preferences.defaultAudioModel" },
 ];
+
+const REVERSE_LANGUAGE_LABEL_KEY: Record<ReverseLanguage, string> = {
+    auto: "config.preferences.reverseLanguageAuto",
+    zh: "config.preferences.reverseLanguageZh",
+    en: "config.preferences.reverseLanguageEn",
+};
 
 export function AppConfigPanel({ showDoneButton = false, initialTab = "channels" }: { showDoneButton?: boolean; initialTab?: ConfigTabKey }) {
  const { message } = App.useApp();
@@ -157,11 +164,39 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
  ))}
  </div>
  </div>
- <div>
- <div className="mb-2 text-sm font-semibold">{t("config.preferences.systemPrompt")}</div>
- <Input.TextArea rows={4} value={config.systemPrompt} placeholder={t("config.preferences.systemPromptPlaceholder")} onChange={(event) => updateConfig("systemPrompt", event.target.value)} />
- </div>
- </div>
+                            <div>
+                                <div className="mb-2 text-sm font-semibold">{t("config.preferences.systemPrompt")}</div>
+                                <Input.TextArea rows={4} value={config.systemPrompt} placeholder={t("config.preferences.systemPromptPlaceholder")} onChange={(event) => updateConfig("systemPrompt", event.target.value)} />
+                            </div>
+                            {/* 反推指令：画布与图像工作台共用一份，留空即回落界面语言的默认文案 */}
+                            <div>
+                                <div className="text-sm font-semibold">{t("config.preferences.reversePrompt")}</div>
+                                <div className="mt-1 mb-2 text-xs leading-5 text-muted-foreground">{t("config.preferences.reversePromptHint")}</div>
+                                <Input.TextArea
+                                    rows={6}
+                                    value={config.reversePrompt ?? ""}
+                                    placeholder={t("config.preferences.reversePromptPlaceholder")}
+                                    onChange={(event) => updateConfig("reversePrompt", event.target.value)}
+                                />
+                                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                                    <div className="min-w-0">
+                                        <div className="text-xs font-medium text-muted-foreground">{t("config.preferences.reverseLanguage")}</div>
+                                        <div className="mt-0.5 text-xs leading-4 text-muted-foreground">{t("config.preferences.reverseLanguageHint")}</div>
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-2">
+                                        <Select
+                                            className="w-[120px]"
+                                            value={normalizeReverseLanguage(config.reverseLanguage)}
+                                            options={REVERSE_LANGUAGE_OPTIONS.map((value) => ({ value, label: t(REVERSE_LANGUAGE_LABEL_KEY[value]) }))}
+                                            onChange={(value) => updateConfig("reverseLanguage", normalizeReverseLanguage(value))}
+                                        />
+                                        <Button size="small" disabled={!config.reversePrompt?.trim()} onClick={() => updateConfig("reversePrompt", "")}>
+                                            {t("config.preferences.reverseReset")}
+                                        </Button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
  ),
  },
 

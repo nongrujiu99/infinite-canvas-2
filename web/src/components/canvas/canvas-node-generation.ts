@@ -164,6 +164,18 @@ export function buildNodeResponseMessages(context: NodeGenerationContext): AiTex
     ];
 }
 
+/**
+ * 反推的消息体：与普通文本生成同构，只是把 system 换成「全局系统提示词 + 语言约束」。
+ *
+ * system 由调用方拼好（见 `lib/reverse-instruction`）再前置到这里；调用方还要把
+ * `config.systemPrompt` 清空后再交给请求层，否则 `withSystemMessage` 会再插一条，
+ * 两条 system 在部分 OpenAI 兼容端点上只有第一条生效，语言约束会静默失效。
+ */
+export function buildReverseResponseMessages(context: NodeGenerationContext, system: string): AiTextMessage[] {
+    const messages = buildNodeResponseMessages(context);
+    return system.trim() ? [{ role: "system", content: system }, ...messages] : messages;
+}
+
 export async function hydrateNodeGenerationContext(context: NodeGenerationContext) {
     const { imageToDataUrl } = await import("@/services/image-storage");
     return { ...context, referenceImages: await Promise.all(context.referenceImages.map(async (image) => ({ ...image, dataUrl: await imageToDataUrl(image) }))) };

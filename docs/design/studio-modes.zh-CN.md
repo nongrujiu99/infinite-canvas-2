@@ -179,3 +179,22 @@ persist 升 v5：v4 先给老结果补 `mode: "product"` 与 `label`（取原配
 - 不改**历史 CHANGELOG 条目**与**代码注释**中的旧称：它们描述的是当时的功能，改名会让历史记录失真，也属于无收益的批量改动。
 - 文档里作为功能名的引用（features / pending-test 正文）在下一次功能说明更新时一并改，不在本次批量替换。
 
+## 五、反推指令的三层（2026-12-07 补充）
+
+反推原先只有一层：指令写死在 i18n（`canvas.projectPage.reversePreset`），建节点时复制进 `metadata.prompt`。由此有两个限制——用户改不了措辞；语言只能跟着界面走。现在拆成三层，画布的「图片 → 文本」与图像工作台的「参考图 → 提示词框」共用同一份。
+
+| 层 | 存在哪 | 谁写 | 作用范围 |
+| --- | --- | --- | --- |
+| L0 全局 | `config.reversePrompt` + `config.reverseLanguage`，落在 `infinite-canvas:ai_config_store` | 配置 → 偏好设置 → 反推指令 | 之后新发起的反推；两条链路共用 |
+| L1 单次 | 无独立存储：画布用节点的「改指令」弹窗，图像工作台用当次请求 | — | 覆盖只对这一次 / 这个节点 |
+| L2 节点 | `node.metadata.prompt` | 建节点时快照 L0；用户改指令时覆盖 | 只对该节点，重跑沿用它 |
+
+四条口径：
+
+1. **空值回落，不存自然语言常量**。`resolveReversePrompt(config, fallback)` 里 `fallback` 由调用方从 i18n 取，所以英文界面拿到的是英文默认指令；常量里只有语言子句，没有业务文案。
+2. **语言约束进 system，且合并成一条**。`buildReverseSystemPrompt(systemPrompt, language)` 把全局系统提示词与语言子句拼成一条；调用方同时把 `config.systemPrompt` 清空再交给请求层。原因见 `lib/reverse-instruction.ts`：部分 OpenAI 兼容端点只取第一条 system，并排两条时语言约束会静默失效。
+3. **快照语义**。改 L0 不影响已有节点（`metadata.prompt` 是创建当时的值），只有节点弹窗里的「恢复默认」取新值。偏好设置的说明文字把这一条写明，避免被当成「设置没生效」。
+4. **不升 store 版本**。`AiConfig` 的新字段是可选的，`persist` 的 `merge` 用 `{ ...defaultConfig, ...persistedConfig }` 兜底，旧存档读到 `undefined` 时由 `normalizeReverseLanguage` 归一为 `auto`。
+
+图像工作台侧另有一处取舍：正文的还原点（`promptUndo`）是**单槽**，`kind` 区分「优化」与「反推」。分成两个槽会出现「撤销反推」把文本退回到更早的「优化前」，语义错位；单槽的规则是「后改写的覆盖先改写的」，`setPrompt` 一律清槽，写入方自己重挂。
+

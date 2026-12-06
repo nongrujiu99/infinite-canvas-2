@@ -237,13 +237,14 @@ export function EditInputs() {
                             dragOrder && dragOrder.over === index && dragOrder.from !== index ? "ring-2 ring-primary ring-offset-1 ring-offset-background" : undefined,
                         )}
                     >
-                        {/* 槽位只有 1/4 宽，细节看不清；整张图就是「看大图」的按钮，不另加图标占地方 */}
+                        {/* 光标表达「可拖」优先：放下时仍能点开大图，但按住拖更常用；
+                            真正拖动时的光标由浏览器按 dropEffect 接管，这里只管按下前后 */}
                         <button
                             type="button"
                             onClick={() => setPreviewImage(image)}
                             aria-label={t("studio.mode.viewImage")}
                             title={t("studio.mode.viewImage")}
-                            className="block size-full cursor-zoom-in focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-inset focus-visible:outline-none"
+                            className="block size-full cursor-grab active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-inset focus-visible:outline-none"
                         >
                             <img src={image.dataUrl} alt={image.name} className="size-full object-cover" loading="lazy" decoding="async" draggable={false} />
                         </button>

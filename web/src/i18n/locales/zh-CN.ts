@@ -971,7 +971,7 @@ export default {
     home: {
         hero: {
             title: "四套工作台，一套本地创作流",
-            lead: "无限画布连线编排，图像工作台直出产品图与自由生图，对话工作台多步调工具，提示词库全站共用——全部运行在浏览器本地。",
+            lead: "无限画布连线编排，图像工作台直出产品场景与自由生图，对话工作台多步调工具，提示词库全站共用——全部运行在浏览器本地。",
             primary: "进入无限画布",
             studioAction: "图像工作台",
             agentAction: "对话工作台",
@@ -1011,11 +1011,11 @@ export default {
             generate: "生成",
             generating: "生成中",
             studio: {
-                metaProduct: "产品图 · 4 套视觉配方",
+                metaProduct: "产品场景 · 4 套视觉配方",
                 metaFreeform: "自由生图 · @引用与透明底",
-                hint: "可切换「产品图 / 自由生图」模式，点选内置视觉配方或透明底开关预览实时联动。",
+                hint: "可切换「产品场景 / 自由生图」模式，点选内置视觉配方或透明底开关预览实时联动。",
                 modeLabel: "切换图像工作台入口",
-                product: "产品图",
+                product: "产品场景",
                 freeform: "自由生图",
                 recipeTitle: "视觉配方",
                 recipes: {
@@ -1076,8 +1076,8 @@ export default {
                 {
                     slug: "image",
                     name: "图像工作台",
-                    badge: "产品图 · 自由生图",
-                    text: "双入口隔离参数、支持并行出图并共用结果墙。产品图提供视觉配方与自由构图锁位；自由生图支持 @ 引用与反推。",
+                    badge: "产品场景 · 自由生图",
+                    text: "双入口隔离参数、支持并行出图并共用结果墙。产品场景提供视觉配方与自由构图锁位；自由生图支持 @ 引用与反推。",
                     tags: ["4 套内置视觉配方", "参考图 @ 引用与反推", "拖拽结果续改 · 透明底"],
                     action: "进入图像工作台",
                 },
@@ -1482,7 +1482,7 @@ export default {
     studio: {
         subtitle: "上传产品图按配方出电商图，或直接写提示词自由生图。",
         mode: {
-            product: "产品图",
+            product: "产品场景",
             free: "自由生图",
             text: "文生图",
             edit: "图生图",
@@ -1647,7 +1647,7 @@ export default {
             resolution: "分辨率",
             count: "张数",
             transparent: "透明",
-            transparentHint: "开启后不带背景，返回 PNG 透明通道（需模型支持 background 参数，即 GPT Image 系列）；产品图模式的背景由视觉配方决定，不适用。",
+            transparentHint: "开启后不带背景，返回 PNG 透明通道（需模型支持 background 参数，即 GPT Image 系列）；产品场景模式的背景由视觉配方决定，不适用。",
             transparentUnsupported: "当前模型不支持透明底：Images API 的 background 参数只对 GPT Image 系列生效，换到 gpt-image-* 才能开启。",
             transparentOff: "已切换到不支持透明底的模型，透明底已关闭",
             transparentRecap: "透明底",

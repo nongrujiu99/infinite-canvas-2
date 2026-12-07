@@ -199,7 +199,7 @@ export function ReferenceSlot({ config }: { config: AiConfig }) {
                         const mode = MODES.find((entry) => entry.value === item.mode);
                         const summary = digestSummary(item.digest);
                         return (
-                            <div key={item.image.id} className="group flex items-center gap-2 rounded-lg border border-border bg-muted/20 p-1">
+                            <div key={item.image.id} className="group flex items-center gap-2 rounded-lg border border-border p-1">
                                 <div className="relative size-10 shrink-0 overflow-hidden rounded-lg bg-muted">
                                     <img src={item.image.dataUrl} alt={item.image.name} className="size-full object-cover"  loading="lazy" decoding="async"/>
                                     {item.status === "analyzing" ? (

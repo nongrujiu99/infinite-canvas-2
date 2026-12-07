@@ -45,7 +45,7 @@ function Chip({ active, children, onClick }: { active: boolean; children: ReactN
 function FieldCard({ field, dirty, children }: { field: EcomStyleField; dirty: boolean; children: ReactNode }) {
     const meta = ECOM_STYLE_FIELD_MAP.find((item) => item.field === field);
     return (
-        <section className={cn("rounded-xl border p-4", dirty ? "border-primary/40 bg-primary/[0.03]" : "border-border bg-card")}>
+        <section className={cn("rounded-xl border p-4", dirty ? "border-primary/40 bg-primary/[0.03]" : "border-border")}>
             <header className="mb-1.5 flex flex-wrap items-center gap-2">
                 <h4 className="text-sm font-medium text-foreground">{meta?.label}</h4>
                 <code className="rounded-lg bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{meta?.block}</code>
@@ -133,7 +133,7 @@ export function StyleEditor({ style, dirtyFields, onSave, onCancel, onReset, con
                 {/* 只给自建风格：内置风格加识别入口会让人误以为可以改内置默认值 */}
                 {config && onImportStyle && !draft.builtIn ? <StyleImport config={config} onApply={onImportStyle} /> : null}
 
-                <div className="rounded-xl border border-border bg-card p-4">
+                <div className="rounded-xl border border-border p-4">
                     <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
                         <label className="space-y-1.5">
                             <span className="text-xs text-muted-foreground">风格名称</span>
@@ -266,7 +266,7 @@ export function StyleEditor({ style, dirtyFields, onSave, onCancel, onReset, con
                     />
                 </FieldCard>
 
-                <section className="rounded-xl border border-border bg-card p-4">
+                <section className="rounded-xl border border-border p-4">
                     <h4 className="mb-1.5 text-sm font-medium text-foreground">适配品类</h4>
                     <p className="mb-2 text-xs text-muted-foreground">决定识别到该品类后，这个风格排在第几位。</p>
                     <div className="flex flex-wrap gap-1.5">
@@ -278,7 +278,7 @@ export function StyleEditor({ style, dirtyFields, onSave, onCancel, onReset, con
                     </div>
                 </section>
 
-                <section className="rounded-xl border border-border bg-card">
+                <section className="rounded-xl border border-border">
                     <button type="button" className="flex w-full items-center justify-between px-4 py-3 text-sm text-foreground" onClick={() => setShowPreview((prev) => !prev)}>
                         {/* 这里只预览「风格本身贡献的部分」：补充描述属于本次会话，参考图属于本次上传，都不该混进来 */}
                         <span>

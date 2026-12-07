@@ -356,7 +356,7 @@ export default function EcomStudioPage() {
      */
     const channelChip = (
         <Tooltip title={channelReady ? t("studio.settings.model") : t("studio.noChannelHint")}>
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground">
                 <span className={cn("size-1.5 rounded-full", channelReady ? "bg-emerald-500" : "bg-amber-500")} />
                 <span className="max-w-[9rem] truncate">{modelOptionName(activeModel)}</span>
             </span>
@@ -392,7 +392,7 @@ export default function EcomStudioPage() {
                             className="hidden xl:flex"
                         />
 
-                        <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
+                        <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border">
                             <div className="min-h-0 flex-1 overflow-y-auto">
                                 {isProduct ? (
                                     <div className="flex flex-col divide-y divide-border">
@@ -431,7 +431,7 @@ export default function EcomStudioPage() {
                                 )}
                             </div>
 
-                            <div className="shrink-0 border-t border-border bg-card p-2.5">
+                            <div className="shrink-0 border-t border-border p-2.5">
                                 {!channelReady ? (
                                     <p className="mb-2 flex items-start gap-1.5 rounded-lg border border-border bg-muted/60 px-2 py-1.5 text-xs leading-5 text-muted-foreground">
                                         <AlertTriangle className="mt-0.5 size-3 shrink-0 text-amber-500" />
@@ -477,11 +477,9 @@ export default function EcomStudioPage() {
                             </div>
                         </div>
 
-                        {/* 结果区：无卡片、无按钮，只有图 */}
-                        <div className="flex min-h-0 flex-col lg:overflow-hidden">
-                            <div className="min-h-0 flex-1 lg:overflow-y-auto">
-                                <ResultGrid />
-                            </div>
+                        {/* 结果区：与左侧栏、控制区一致的线框板块 */}
+                        <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border">
+                            <ResultGrid />
                         </div>
                     </div>
 

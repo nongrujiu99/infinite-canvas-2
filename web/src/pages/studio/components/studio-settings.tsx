@@ -184,7 +184,7 @@ export function StudioSettings({ config, onModelChange }: { config: AiConfig; on
                                 "inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs transition",
                                 angleOpen || angleCustom
                                     ? "border-primary/60 bg-primary/10 font-medium text-primary"
-                                    : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",
+                                    : "border-border text-muted-foreground hover:bg-muted/40 hover:text-foreground",
                             )}
                         >
                             <span>{angleLabel}</span>
@@ -199,7 +199,7 @@ export function StudioSettings({ config, onModelChange }: { config: AiConfig; on
                                 "inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs tabular-nums transition",
                                 framingOpen || !framingAuto
                                     ? "border-primary/60 bg-primary/10 font-medium text-primary"
-                                    : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",
+                                    : "border-border text-muted-foreground hover:bg-muted/40 hover:text-foreground",
                             )}
                         >
                             <span>{framingCapsuleLabel}</span>

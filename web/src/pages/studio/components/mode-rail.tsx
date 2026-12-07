@@ -39,7 +39,7 @@ export function ModeRail({
     const { t } = useTranslation();
 
     return (
-        <div className={cn("min-h-0 flex-col rounded-xl border border-border bg-card p-2", className)}>
+        <div className={cn("min-h-0 flex-col rounded-xl border border-border p-2", className)}>
             <div className="px-2 pt-1 pb-3">
                 {/* 竖栏只有 136px，副标题放不下；留在 title 里，悬停仍能看到这页是做什么的 */}
                 <h1 className="truncate text-[15px] leading-6 font-semibold text-foreground" title={subtitle}>

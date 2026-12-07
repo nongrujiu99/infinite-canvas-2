@@ -47,7 +47,7 @@ export function ExtraPromptField({ bare = false }: { bare?: boolean }) {
                 autoSize={{ minRows: 2, maxRows: 5 }}
                 maxLength={ECOM_EXTRA_PROMPT_MAX}
                 placeholder={t("studio.style.extraPlaceholder")}
-                className="!text-xs !leading-4"
+                className="!bg-transparent !text-xs !leading-4"
             />
             {productEditWarning ? <p className="mt-1 text-xs leading-4 text-amber-700 dark:text-amber-400">{t("studio.style.extraProductEditHint")}</p> : null}
         </div>

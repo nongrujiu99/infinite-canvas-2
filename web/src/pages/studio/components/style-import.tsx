@@ -99,7 +99,7 @@ export function StyleImport({ config, onApply }: StyleImportProps) {
     );
 
     return (
-        <section className="rounded-xl border border-border bg-card p-4">
+        <section className="rounded-xl border border-border p-4">
             <header className="mb-1.5 flex flex-wrap items-center gap-2">
                 <h4 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
                     <Sparkles className="size-3.5 text-primary" />

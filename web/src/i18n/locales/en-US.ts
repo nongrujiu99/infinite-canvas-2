@@ -1024,11 +1024,11 @@ export default {
             generate: "Generate",
             generating: "Running",
             studio: {
-                metaProduct: "Product · 4 visual recipes",
+                metaProduct: "Product scene · 4 visual recipes",
                 metaFreeform: "Freeform · @ references & alpha",
-                hint: "Switch between Product and Freeform, pick built-in visual recipes, or toggle transparent output.",
+                hint: "Switch between Product scene and Freeform, pick built-in visual recipes, or toggle transparent output.",
                 modeLabel: "Switch Image Studio entry",
-                product: "Product",
+                product: "Product scene",
                 freeform: "Freeform",
                 recipeTitle: "Visual recipe",
                 recipes: {
@@ -1089,7 +1089,7 @@ export default {
                 {
                     slug: "image",
                     name: "Image Studio",
-                    badge: "Product · Freeform",
+                    badge: "Product scene · Freeform",
                     text: "Two isolated entries running side by side on a shared result wall — visual recipes & framing locks for products, @ references & reverse prompts for freeform.",
                     tags: ["4 built-in visual recipes", "@ references & reverse", "Drag results back · Alpha"],
                     action: "Open Image Studio",
@@ -1499,7 +1499,7 @@ export default {
     studio: {
         subtitle: "Turn product shots into marketplace-ready images with a recipe, or freeform from a prompt.",
         mode: {
-            product: "Product",
+            product: "Product scene",
             free: "Freeform",
             text: "Text to image",
             edit: "Image to image",
@@ -1664,7 +1664,7 @@ export default {
             resolution: "Resolution",
             count: "Count",
             transparent: "Transparent",
-            transparentHint: "Returns a PNG with a transparent background. The Images API only honours `background` for GPT Image models. Product mode takes its background from the visual recipe, so it is not offered there.",
+            transparentHint: "Returns a PNG with a transparent background. The Images API only honours `background` for GPT Image models. Product scene mode takes its background from the visual recipe, so it is not offered there.",
             transparentUnsupported: "This model cannot return a transparent background: the Images API only honours `background` for GPT Image models. Switch to a gpt-image-* model to enable it.",
             transparentOff: "Switched to a model without transparent support, so the transparent background is off",
             transparentRecap: "transparent",

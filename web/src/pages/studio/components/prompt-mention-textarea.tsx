@@ -166,7 +166,7 @@ export function PromptMentionTextarea({ value, onChange, placeholder, maxLength,
     }, [mention]);
 
     return (
-        <div className="relative rounded-md bg-card">
+        <div className="relative rounded-md">
             {showOverlay ? (
                 <div
                     ref={overlayRef}

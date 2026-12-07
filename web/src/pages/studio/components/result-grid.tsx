@@ -140,8 +140,8 @@ function PendingCard({ label, ratio, aspect, index }: { label?: string; ratio: s
     const { t } = useTranslation();
 
     return (
-        <figure className="overflow-hidden rounded-xl border border-border bg-card">
-            <div className="relative overflow-hidden bg-muted/60" style={{ aspectRatio: aspect }}>
+        <figure className="overflow-hidden rounded-xl border border-border">
+            <div className="relative overflow-hidden border-b border-border/60" style={{ aspectRatio: aspect }}>
                 <div
                     className="result-pending-sweep absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-foreground/8 to-transparent"
                     style={{ animationDelay: `${index * 240}ms` }}
@@ -397,7 +397,7 @@ export function ResultGrid() {
 
     if (!results.length && !pendingCells.length) {
         return (
-            <div className="flex h-full min-h-[15rem] items-center justify-center">
+            <div className="flex min-h-[15rem] flex-1 items-center justify-center">
                 <div className="flex max-w-[22rem] flex-col items-center gap-1.5 px-6 text-center">
                     <Images className="mb-1 size-5 text-muted-foreground/40" strokeWidth={1.5} />
                     <p className="text-sm font-medium text-foreground">{t("studio.result.empty")}</p>
@@ -408,9 +408,9 @@ export function ResultGrid() {
     }
 
     return (
-        <div className="space-y-2">
-            {/* 生成中把「共 N 张 / 清空」换成进度行：数量、用时都在这，不用去底栏找 */}
-            <div className="flex min-h-6 items-center justify-between gap-2 px-0.5">
+        <div className="flex min-h-0 flex-1 flex-col">
+            {/* 生成中把「共 N 张 / 清空」换成进度行：固定在板块顶部，滚动结果墙时始终可见 */}
+            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
                 {anyGenerating ? (
                     <>
                         <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
@@ -429,13 +429,14 @@ export function ResultGrid() {
                         </Button>
                     </>
                 )}
-            </div>
+            </header>
 
-            {/* 少出了几张 / 透明底未生效：按当前入口展示 */}
-            {generateNotice ? <p className="px-0.5 text-xs leading-5 text-amber-700 dark:text-amber-400">{generateNotice}</p> : null}
+            <div className="hover-scrollbar min-h-0 flex-1 space-y-2 p-2.5 lg:overflow-y-auto">
+                {/* 少出了几张 / 透明底未生效：按当前入口展示 */}
+                {generateNotice ? <p className="px-0.5 text-xs leading-5 text-amber-700 dark:text-amber-400">{generateNotice}</p> : null}
 
-            {/* 宽高比各自为政，列高参差——所以分列而不是排成网格，短图下面不留白条 */}
-            <div ref={gridRef} className="flex items-start gap-2">
+                {/* 宽高比各自为政，列高参差——所以分列而不是排成网格，短图下面不留白条 */}
+                <div ref={gridRef} className="flex items-start gap-2">
                 {buckets.map((column, columnIndex) => (
                     <div key={columnIndex} className="flex min-w-0 flex-1 flex-col gap-2">
                         {column.map((cell) =>
@@ -445,7 +446,7 @@ export function ResultGrid() {
                                 <figure
                                     key={cell.key}
                                     className={cn(
-                                        "group overflow-hidden rounded-xl border border-border bg-card transition",
+                                        "group overflow-hidden rounded-xl border border-border transition",
                                         // 新出图才淡入；换列重挂的旧图不重播，否则整墙一起闪
                                         freshIds.has(cell.item.id) && "result-card-in",
                                     )}
@@ -525,10 +526,11 @@ export function ResultGrid() {
                 ))}
             </div>
 
-            {/* 第一次用不知道要等多久，这里给个量级；等太久再换成另一句，免得以为已经死了 */}
-            {anyGenerating ? (
-                <p className="px-0.5 text-xs leading-5 text-muted-foreground">{elapsed >= 45 ? t("studio.result.workingSlow") : t("studio.result.workingHint")}</p>
-            ) : null}
+                {/* 第一次用不知道要等多久，这里给个量级；等太久再换成另一句，免得以为已经死了 */}
+                {anyGenerating ? (
+                    <p className="px-0.5 text-xs leading-5 text-muted-foreground">{elapsed >= 45 ? t("studio.result.workingSlow") : t("studio.result.workingHint")}</p>
+                ) : null}
+            </div>
 
             {/* 和画布图片节点共用同一个弹窗：缩略图、分类、标签这些行为不必再写一遍 */}
             <PromptTemplateDialog

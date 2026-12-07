@@ -27,6 +27,7 @@ export function ProductUploader({ config }: { config: AiConfig }) {
      * 回来时必须丢掉，否则会把上一件的材质、机位写进新图。
      */
     const analysisSeq = useRef(0);
+    const analysisAbortRef = useRef<AbortController | null>(null);
     const [uploading, setUploading] = useState(false);
     const [dragging, setDragging] = useState(false);
 
@@ -44,15 +45,32 @@ export function ProductUploader({ config }: { config: AiConfig }) {
     // 识别走多模态模型：用户在设置里选过就用它，否则按 text 能力取渠道里的默认文本模型
     const resolvedVisionModel = visionModelId || resolveModelForCapability(config, undefined, "text");
     const visionConfig = useMemo(() => ({ ...config, model: resolvedVisionModel }), [config, resolvedVisionModel]);
+    // 未配置渠道时不做无意义的识别请求；凭据挂在渠道上，按识别模型反查
+    const channelReady = isModelChannelConfigured(config, resolvedVisionModel);
+
+    useEffect(
+        () => () => {
+            analysisSeq.current += 1;
+            analysisAbortRef.current?.abort();
+        },
+        [],
+    );
 
     const runAnalysis = useCallback(
         async (image: NonNullable<typeof productImage>) => {
+            analysisAbortRef.current?.abort();
             const seq = (analysisSeq.current += 1);
+            if (!channelReady) {
+                setAnalysisStatus("failed", t("studio.analysis.noChannel"));
+                return;
+            }
+            const controller = new AbortController();
+            analysisAbortRef.current = controller;
             setAnalysisStatus("analyzing");
             try {
-                const result = await analyzeProduct(visionConfig, image);
-                // 期间换了图：这份结果属于上一件产品，不能写进当前分析
-                if (seq !== analysisSeq.current) return;
+                const result = await analyzeProduct(visionConfig, image, { signal: controller.signal });
+                // 期间换了图或清空了图：这份结果属于上一件产品，不能写进当前分析
+                if (seq !== analysisSeq.current || controller.signal.aborted) return;
                 if (!result) {
                     setAnalysisStatus("failed", t("studio.analysis.parseFailed"));
                     return;
@@ -62,11 +80,13 @@ export function ProductUploader({ config }: { config: AiConfig }) {
                 const previous = useEcomStudioStore.getState().analysis;
                 setAnalysis(locked && previous ? { ...result, category: previous.category, subject: previous.subject || result.subject } : result);
             } catch (error) {
-                if (seq !== analysisSeq.current) return;
+                if (seq !== analysisSeq.current || controller.signal.aborted) return;
                 setAnalysisStatus("failed", error instanceof Error ? error.message : t("studio.analysis.failed"));
+            } finally {
+                if (analysisAbortRef.current === controller) analysisAbortRef.current = null;
             }
         },
-        [setAnalysis, setAnalysisStatus, t, visionConfig],
+        [channelReady, setAnalysis, setAnalysisStatus, t, visionConfig],
     );
 
     const acceptFile = useCallback(
@@ -98,8 +118,6 @@ export function ProductUploader({ config }: { config: AiConfig }) {
         [message, runAnalysis, setProduct, setProductColor, t],
     );
 
-    // 未配置渠道时不做无意义的识别请求；凭据挂在渠道上，按识别模型反查
-    const channelReady = isModelChannelConfigured(config, resolvedVisionModel);
     useEffect(() => {
         if (!channelReady && analysisStatus === "analyzing") setAnalysisStatus("failed", t("studio.analysis.noChannel"));
     }, [analysisStatus, channelReady, setAnalysisStatus, t]);
@@ -145,7 +163,12 @@ export function ProductUploader({ config }: { config: AiConfig }) {
                                         title: t("studio.product.clearConfirm"),
                                         content: t("studio.product.clearConfirmHint"),
                                         okText: t("studio.product.clear"),
-                                        onOk: () => setProduct(undefined),
+                                        onOk: () => {
+                                            // 清空产品图同时作废并中止在途识别，避免旧结果返回后写回空状态
+                                            analysisSeq.current += 1;
+                                            analysisAbortRef.current?.abort();
+                                            setProduct(undefined);
+                                        },
                                     })
                                 }
                             />

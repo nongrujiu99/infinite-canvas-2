@@ -5,7 +5,7 @@ import i18n from "@/i18n";
 import { imageToDataUrl } from "@/services/image-storage";
 import { buildApiUrl, resolveModelRequestConfig, withLocalProxy, type AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
-import { runImageRequest, requestEdit, requestGeneration } from "./image";
+import { buildGeminiImageGenerationConfig, geminiApiUrl, geminiHeaders, requestEdit, requestGeneration, runImageRequest } from "./image";
 
 /**
  * 中转站的「兼容端点」是按模型声明的，不是按接口类型统一开放的：
@@ -145,7 +145,7 @@ function forgetEndpoint(config: AiConfig, model: string, hasReferences: boolean)
  * Gemini 系把原生端点提到第二顺位，不再浪费一次 /chat/completions。
  */
 function candidateEndpoints(config: AiConfig, model: string, hasReferences: boolean): EcomImageEndpoint[] {
-    const geminiFirst = config.apiFormat === "gemini";
+    const geminiFirst = config.apiFormat === "gemini" || config.apiFormat === "vertex";
     const base: EcomImageEndpoint[] = geminiFirst
         ? ["gemini", ...(hasReferences ? (["edits", "chat", "generations"] as EcomImageEndpoint[]) : (["generations", "chat"] as EcomImageEndpoint[]))]
         : prefersGemini(model)
@@ -314,9 +314,20 @@ async function requestChatOnce(config: AiConfig, prompt: string, references: Ref
 }
 
 function geminiGenerateUrl(config: AiConfig) {
+    // 官方 Gemini / Vertex 渠道统一复用 image.ts 的路径与 Express Mode ?key= 鉴权，不走 OpenAI 中转拼法
+    if (config.apiFormat === "gemini" || config.apiFormat === "vertex") {
+        return geminiApiUrl(config, "generateContent");
+    }
     const root = config.baseUrl.trim().replace(/\/+$/, "").replace(/\/v1(beta)?$/i, "");
     const model = config.model.trim().replace(/^models\//, "");
-    return withLocalProxy(`${root}/v1beta/models/${model}:generateContent`);
+    return withLocalProxy(`${root}/v1beta/models/${encodeURIComponent(model)}:generateContent`);
+}
+
+function geminiRequestHeaders(config: AiConfig): Record<string, string> {
+    if (config.apiFormat === "gemini" || config.apiFormat === "vertex") {
+        return geminiHeaders(config);
+    }
+    return { ...authHeaders(config, "application/json"), "x-goog-api-key": config.apiKey };
 }
 
 function parseGeminiImages(payload: unknown, baseUrl: string): EcomImageOutput[] {
@@ -347,16 +358,16 @@ async function requestGeminiOnce(config: AiConfig, prompt: string, references: R
     const parts: Record<string, unknown>[] = [{ text: prompt }];
     for (const image of references) {
         const dataUrl = await imageToDataUrl(image);
-        const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-        if (match) parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
+        const match = dataUrl.match(/^data:([^;,]+);base64,(.+)$/s);
+        if (match) parts.push({ inlineData: { mimeType: match[1], data: match[2].replace(/\s+/g, "") } });
         else if (dataUrl) parts.push({ fileData: { fileUri: dataUrl } });
     }
     const response = await runImageRequest(
         config,
         () => axios.post(
             geminiGenerateUrl(config),
-            { contents: [{ role: "user", parts }], generationConfig: { responseModalities: ["TEXT", "IMAGE"] } },
-            { headers: { ...authHeaders(config, "application/json"), "x-goog-api-key": config.apiKey }, timeout: IMAGE_TIMEOUT_MS, signal },
+            { contents: [{ role: "user", parts }], generationConfig: buildGeminiImageGenerationConfig(config, ["TEXT", "IMAGE"]) },
+            { headers: geminiRequestHeaders(config), timeout: IMAGE_TIMEOUT_MS, signal },
         ),
         signal,
     );
@@ -394,12 +405,17 @@ async function requestPerCount(
         try {
             const batch = await once(config, prompt, references, signal);
             for (const image of batch) {
-                images.push(image);
-                // 回填失败（本地落库出错）不该被当成「这张图没出来」再去重生成一次
                 try {
                     await onImage?.(image);
-                } catch {
-                    // 交给上层的结果区兜底，这里只保证出图流程不被中断
+                    images.push(image);
+                } catch (error) {
+                    if (signal?.aborted) {
+                        canceled = true;
+                        break;
+                    }
+                    // 落库失败不再静默吞掉：计入失败张数并保留首条原因，避免无图落库却假装成功
+                    failed += 1;
+                    firstError ??= error;
                 }
             }
         } catch (error) {
@@ -423,22 +439,30 @@ async function runEndpoint(
     references: ReferenceImage[],
     signal?: AbortSignal,
     onImage?: EcomImageSink,
+    mask?: ReferenceImage,
 ): Promise<EndpointResult> {
     // 批量端点（edits / generations）一次要 N 张，拿回几张就是几张：少的那部分算失败，
     // 上层据此提示「只出了一部分」，不再静默当成全部成功。
     if (endpoint === "edits" || endpoint === "generations") {
-        const images =
+        const raw =
             endpoint === "edits"
-                ? await requestEdit(config, prompt, references, { signal })
+                ? await requestEdit(config, prompt, references, { signal, mask })
                 : await requestGeneration(config, prompt, { signal, references });
-        for (const image of images) {
+        const delivered: EcomImageOutput[] = [];
+        let saveFailed = 0;
+        let firstError: unknown;
+        for (const image of raw) {
             try {
                 await onImage?.(image);
-            } catch {
-                // 落库失败不影响已出的图，见 requestPerCount 的同一段说明
+                delivered.push(image);
+            } catch (error) {
+                if (signal?.aborted) return { images: delivered, failed: Math.max(0, plannedCount(config) - delivered.length), canceled: true };
+                saveFailed += 1;
+                firstError ??= error;
             }
         }
-        return { images, failed: Math.max(0, plannedCount(config) - images.length), canceled: false };
+        if (!delivered.length && firstError) throw firstError;
+        return { images: delivered, failed: Math.max(saveFailed, plannedCount(config) - delivered.length), canceled: false };
     }
     return requestPerCount(config, prompt, references, signal, endpoint === "chat" ? requestChatOnce : requestGeminiOnce, onImage);
 }
@@ -454,7 +478,7 @@ export async function requestEcomImage(
     config: AiConfig,
     prompt: string,
     references: ReferenceImage[],
-    options?: { signal?: AbortSignal; onImage?: EcomImageSink },
+    options?: { signal?: AbortSignal; onImage?: EcomImageSink; mask?: ReferenceImage },
 ): Promise<EcomImageResponse> {
     const model = config.model || config.imageModel;
     const requestConfig = resolveModelRequestConfig(config, model);
@@ -464,7 +488,7 @@ export async function requestEcomImage(
 
     for (const endpoint of candidates) {
         try {
-            const result = await runEndpoint(endpoint, requestConfig, prompt, references, options?.signal, options?.onImage);
+            const result = await runEndpoint(endpoint, requestConfig, prompt, references, options?.signal, options?.onImage, options?.mask);
             if (!result.images.length) {
                 failures.push(`${ECOM_ENDPOINT_LABEL[endpoint]}: ${i18n.t("studio.generate.emptyResult")}`);
                 continue;

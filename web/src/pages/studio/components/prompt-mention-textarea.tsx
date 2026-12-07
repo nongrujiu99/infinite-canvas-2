@@ -54,6 +54,7 @@ const MENTION_BOUNDARY = /[\s\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/;
 export function PromptMentionTextarea({ value, onChange, placeholder, maxLength, labels, candidates }: Props) {
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const overlayRef = useRef<HTMLDivElement | null>(null);
+    const menuRef = useRef<HTMLDivElement | null>(null);
     const [mention, setMention] = useState<MentionState | null>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     const [hasSelection, setHasSelection] = useState(false);
@@ -137,6 +138,7 @@ export function PromptMentionTextarea({ value, onChange, placeholder, maxLength,
 
     const menu = mention && filtered.length && textareaRef.current ? (
         <MentionMenu
+            menuRef={menuRef}
             anchor={textareaRef.current}
             caretIndex={mention.start}
             candidates={filtered}
@@ -145,14 +147,20 @@ export function PromptMentionTextarea({ value, onChange, placeholder, maxLength,
         />
     ) : null;
 
-    // 菜单跟着文本域滚走时位置就错了，直接收起，下次输入 @ 再弹
+    // 菜单跟着外层滚走时位置就错了，直接收起；但文本域自身或菜单自身内部滚动时不关
     useEffect(() => {
         if (!mention) return;
+        const onScroll = (event: Event) => {
+            const target = event.target;
+            if (target === textareaRef.current) return;
+            if (target instanceof Node && menuRef.current?.contains(target)) return;
+            closeMention();
+        };
         const close = () => closeMention();
-        window.addEventListener("scroll", close, true);
+        window.addEventListener("scroll", onScroll, true);
         window.addEventListener("resize", close);
         return () => {
-            window.removeEventListener("scroll", close, true);
+            window.removeEventListener("scroll", onScroll, true);
             window.removeEventListener("resize", close);
         };
     }, [mention]);
@@ -274,7 +282,7 @@ function HighlightedText({ value, labels }: { value: string; labels: string[] })
     );
 }
 
-function MentionMenu({ anchor, caretIndex, candidates, activeIndex, onSelect }: { anchor: HTMLTextAreaElement; caretIndex: number; candidates: PromptMentionCandidate[]; activeIndex: number; onSelect: (candidate: PromptMentionCandidate) => void }) {
+function MentionMenu({ menuRef, anchor, caretIndex, candidates, activeIndex, onSelect }: { menuRef: RefObject<HTMLDivElement | null>; anchor: HTMLTextAreaElement; caretIndex: number; candidates: PromptMentionCandidate[]; activeIndex: number; onSelect: (candidate: PromptMentionCandidate) => void }) {
     // pointerdown 已经选过一次，后面的 click 不能再选：菜单还没卸载时会插入两份
     const selectedRef = useRef(false);
     const selectCandidate = (candidate: PromptMentionCandidate) => {
@@ -294,6 +302,7 @@ function MentionMenu({ anchor, caretIndex, candidates, activeIndex, onSelect }: 
 
     return createPortal(
         <div
+            ref={menuRef}
             className="fixed z-[120] max-h-56 w-64 overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-[var(--shadow-float)]"
             style={{ left, top }}
             onPointerDown={(event) => event.stopPropagation()}
@@ -389,12 +398,13 @@ function escapeRegExp(value: string) {
  * 标签是普通文本，没有原子性：退格只删一个字会留下「图」或「1」。
  * 这里把相邻的完整标签整块删掉，保留标签前的分隔空格。
  */
-function deleteAdjacentLabel(value: string, caret: number, direction: "backward" | "forward", labels: string[]): { value: string; caret: number } | null {
+export function deleteAdjacentLabel(value: string, caret: number, direction: "backward" | "forward", labels: string[]): { value: string; caret: number } | null {
     if (direction === "backward") {
         const before = value.slice(0, caret);
         for (const label of labels) {
             if (!label) continue;
-            const match = new RegExp(`${CHAR_BEFORE_LABEL}(${escapeRegExp(label)})\\s*$`).exec(before);
+            // 最多只吞掉标签紧跟的单个行内空格，避免隔着换行或多个空格按退格时误删前面的标签
+            const match = new RegExp(`${CHAR_BEFORE_LABEL}(${escapeRegExp(label)})[ \\t]?$`).exec(before);
             if (match) {
                 const start = match.index + match[1].length;
                 return { value: value.slice(0, start) + value.slice(caret), caret: start };
@@ -405,7 +415,7 @@ function deleteAdjacentLabel(value: string, caret: number, direction: "backward"
         const after = value.slice(caret);
         for (const label of labels) {
             if (!label) continue;
-            const match = new RegExp(`^(\\s*)(${escapeRegExp(label)})(?=[\\s，。、；：,.;:!?）)]|$)`).exec(after);
+            const match = new RegExp(`^([ \\t]?)(${escapeRegExp(label)})(?=[\\s，。、；：,.;:!?）)]|$)`).exec(after);
             if (match) return { value: value.slice(0, caret) + value.slice(caret + match[0].length), caret };
         }
     }

@@ -28,7 +28,7 @@ export function StudioSection({
     defaultCollapsed = false,
     collapseKey,
 }: {
-    index: string;
+    index?: string;
     title: string;
     note?: string;
     actions?: ReactNode;
@@ -40,14 +40,14 @@ export function StudioSection({
     collapseKey?: string;
 }) {
     const { t } = useTranslation();
-    const key = collapseKey ?? index;
+    const key = collapseKey ?? index ?? title;
     const collapsed = useSectionCollapseStore((state) => state.collapsed[key] ?? defaultCollapsed);
     const toggle = useSectionCollapseStore((state) => state.toggle);
     const folded = collapsible && collapsed;
 
     const heading = (
         <>
-            <span className="text-xs font-medium tabular-nums text-muted-foreground/60">{index}</span>
+            {index ? <span className="text-xs font-medium tabular-nums text-muted-foreground/60">{index}</span> : null}
             <h2 className="shrink-0 text-sm font-semibold text-foreground">{title}</h2>
             {note ? <span className="truncate text-xs text-muted-foreground">{note}</span> : null}
             {collapsible ? folded ? <ChevronDown className="size-3 shrink-0 self-center text-muted-foreground" /> : <ChevronUp className="size-3 shrink-0 self-center text-muted-foreground/70" /> : null}

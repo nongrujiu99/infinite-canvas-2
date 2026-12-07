@@ -1,142 +1,134 @@
+import { imageReferenceLabel } from "@/lib/image-reference-prompt";
 import { imageToDataUrl } from "@/services/image-storage";
-import { resolveModelForCapability, type AiConfig } from "@/stores/use-config-store";
+import type { AiConfig } from "@/stores/use-config-store";
+import type { CanvasGenerationMode } from "@/types/canvas";
 import type { ReferenceImage } from "@/types/image";
-import { requestImageQuestion, type AiTextMessage } from "./image";
-
-/** 一次润色就是一次文本/视觉补全，卡在 45s 内，超时直接保留原文，不重试。 */
-const OPTIMIZE_TIMEOUT_MS = 45_000;
+import { optimizeStudioPrompt, STUDIO_OPTIMIZE_SYSTEM_PROMPT } from "./studio-prompt";
 
 const REFERENCE_TOKEN = /@\[node:([^\]]+)\]/g;
-const IMAGE_MARKER = /\[image\s*(\d+)\]/gi;
+const IMAGE_LABEL_PATTERN = /(?:图片|Image)\s*(\d+)/gi;
+const OTHER_REF_PATTERN = /\[\[REF_(\d+)\]\]/g;
+
+const VIDEO_SYSTEM_PROMPT = [
+    "你是视频提示词优化助手。用户会给一句粗略的镜头或画面描述。",
+    "你的任务：把它补成一段可以直接发给视频生成模型的完整提示词。",
+    "",
+    "规则：",
+    "1. 使用与用户输入相同的语言：中文输入就输出中文，英文输入就输出英文，不要翻译。",
+    "2. 保留用户已经写明的全部内容与约束：主体、动作、台词/文案、风格、构图、时长节奏要求，都按原样保留，不改写意思。",
+    "3. 只补视频画面必需但缺失的动态信息：主体动作的起承过程、景别与运镜方式（如缓推、跟拍、平移、固定机位）、光线与材质细节、环境氛围与节奏连贯性；不要新增用户没有提到的角色、剧情反转、文字或品牌。",
+    "4. 提示词里出现的「图片1」/「Image 1」指向附带的首尾帧或参考图，`[[REF_N]]` 是画布引用标记，都必须原样保留，不要替换、翻译或新增编号。",
+    "5. 写成连续的一到两段散文：不要分点、不要时间轴、不要标题、不要解释、不要前后缀、不要引号、不要 Markdown 代码块。",
+    "6. 长度适中：中文约 80–180 字，英文约 60–120 词，描写具体克制，不要堆砌空泛形容词。",
+    "",
+    "只输出提示词本身。",
+].join("\n");
+
+const TEXT_SYSTEM_PROMPT = [
+    "你是表达优化助手。把用户的需求或提问改写得更清晰、具体、有条理，让大模型更容易准确执行。",
+    "",
+    "规则：",
+    "1. 使用与用户输入相同的语言：中文输入就输出中文，英文输入就输出英文，不要翻译。",
+    "2. 严格保留用户的原意、事实、数字、专有名词和全部明确要求，不得新增未经用户说明的事实或要求，不改变任务类型，不替用户做决定。",
+    "3. 只修正含糊、口语化、重复和语病，必要时补上让指令更可执行的措辞（如对象、目标、输出要求）。",
+    "4. 提示词里出现的「图片1」/「Image 1」以及 `[[REF_N]]` 是画布引用标记，必须原样保留，不要替换、翻译或删除。",
+    "5. 只输出改写后的文本本身：不要解释、不要前后缀、不要引号、不要 Markdown 代码块。",
+].join("\n");
+
+const AUDIO_SYSTEM_PROMPT = [
+    "你是口播与配音文案润色助手。用户输入的是即将交给语音合成（TTS）朗读的台词。",
+    "",
+    "规则：",
+    "1. 使用与用户输入相同的语言：中文输入就输出中文，英文输入就输出英文，不要翻译。",
+    "2. 只做轻度口播润色：修正语病、拗口表达、断句与标点停顿，让朗读更自然顺口。",
+    "3. 严格保留原文的核心意思、事实、人名、品牌、数字和专有名词；不要凭空扩写新内容，也不要删减关键信息。",
+    "4. `[[REF_N]]` 是画布引用标记，必须原样保留，不要修改或删除。",
+    "5. 只输出可直接朗读的正文：不要加括号舞台说明、语气标注、标题、解释、引号或 Markdown 代码块。",
+].join("\n");
+
+const MODE_SYSTEM_PROMPT: Partial<Record<CanvasGenerationMode, string>> = {
+    video: VIDEO_SYSTEM_PROMPT,
+    text: TEXT_SYSTEM_PROMPT,
+    audio: AUDIO_SYSTEM_PROMPT,
+};
 
 export type CanvasPromptReferenceInput = { nodeId: string; image: ReferenceImage };
-
-export type CanvasPromptOptimizeLevel = "light" | "full";
 
 export type CanvasPromptOptimizeInput = {
     /** 输入框原文，可能含 @[node:x] 引用。 */
     prompt: string;
+    mode?: CanvasGenerationMode;
     references: CanvasPromptReferenceInput[];
-    /** 连进来的文本节点：规格、卖点、品牌调性，只作为事实参考。 */
-    texts?: { nodeId: string; text: string }[];
-    /** light 只补画面细节、不动版式；full 允许重新组织。 */
-    level?: CanvasPromptOptimizeLevel;
     signal?: AbortSignal;
 };
 
-export type CanvasPromptOptimizeResult = {
-    prompt: string;
-};
-
-function withTimeout(signal: AbortSignal | undefined, timeoutMs: number) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new DOMException("Prompt optimization timed out", "TimeoutError")), timeoutMs);
-    const forward = () => controller.abort(signal?.reason);
-    if (signal) {
-        if (signal.aborted) forward();
-        else signal.addEventListener("abort", forward, { once: true });
-    }
-    return {
-        signal: controller.signal,
-        cleanup() {
-            clearTimeout(timer);
-            signal?.removeEventListener("abort", forward);
-        },
-    };
-}
-
-/** 引用 token 换成 [image N]，让模型能把句子里的「用这张图」对应到具体那张图。 */
-function replaceReferenceTokens(prompt: string, nodeIds: string[]) {
-    return prompt.replace(REFERENCE_TOKEN, (_, nodeId: string) => {
-        const index = nodeIds.indexOf(nodeId);
-        return index >= 0 ? `[image ${index + 1}]` : "";
-    });
-}
-
-/** 模型原样带回的 [image N] 再换回画布引用 token，否则这张图在生成时会脱钩。 */
-function restoreReferenceTokens(text: string, nodeIds: string[]) {
-    return text.replace(IMAGE_MARKER, (match, index: string) => {
-        const nodeId = nodeIds[Number(index) - 1];
-        return nodeId ? `@[node:${nodeId}]` : match;
-    });
-}
-
-/** 兜掉模型爱加的代码块、前缀和整段引号。 */
-function cleanOutput(raw: string) {
-    const text = raw
-        .trim()
-        .replace(/^```[a-z]*\s*/i, "")
-        .replace(/\s*```$/, "")
-        .replace(/^(?:final\s+)?(?:image\s+)?prompt\s*[:：]\s*/i, "")
-        .trim();
-    return /^["“'']/.test(text) && /["”'']$/.test(text) ? text.slice(1, -1).trim() : text;
-}
-
-function buildOptimizePrompt(brief: string, imageCount: number, notes: string, level: CanvasPromptOptimizeLevel) {
-    const light = level !== "full";
-    return [
-        "Finish this rough creative brief into ONE ready-to-use prompt for an image model.",
-        "",
-        imageCount
-            ? `${imageCount} photo(s) are attached. [image N] in the brief points at the N-th one; the product keeps the same shape, parts, colour and printed text as in that photo.`
-            : "No photo is attached: this is a pure text brief.",
-        "",
-        "How to work:",
-        light ? "- This is a light pass: stay on the brief's own line. Keep its sentence order, its words and its layout language, and only fill in the visual details it is missing. Do not restructure it and do not redesign it." : "",
-        "- Change as little as the brief needs. When it already names the platform (小红书 / 淘宝 / 京东 / 抖音 / Instagram / Amazon), a style (日系 / 复古 / 赛博 / 极简 / 水彩 / 3D), or the purpose (新品预售 / 清仓 / 种草), treat that as a decision already made: keep its wording and its layout language, and add only the visual detail it is missing. Never swap it for a different aesthetic, and never reduce a dense e-commerce layout to a bare art poster.",
-        "- Start from the user's own words and keep their subject, product, selling point and language. Never turn it into a different campaign.",
-        "- Then complete what is missing so the picture can actually be made: the situation where the product is used and the props that make the benefit obvious, the light, the palette, the material feel.",
-        "- Product: read the item in the photo and describe it concretely — silhouette, how many parts and buttons, where the switch and seams sit, material and finish, body colour, printed characters. Then say in one clause that it stays exactly that unit. Direction, not a list of bans.",
-        "- Balance the paragraph: keep the product breakdown to one or two sentences and spend the rest on the situation, the composition, the type and the copy. The brief is the subject of the image, not the product spec sheet.",
-        "- Composition: spend real words here. How much of the frame the product takes, where it sits, where the copy zone is and how it is anchored, what leads the eye, camera height, lens and depth of field.",
-        "- Layout follows the platform that was named, and density is a valid choice. A 小红书 / 淘宝 / 抖音 launch poster is layered by design: brand mark in a top corner, a headline of one or two lines, a corner badge or ribbon carrying the offer, a row of two to four selling-point icons with short labels, small handwritten annotations beside the product, a ribbon or band at the bottom. Set all of it on one grid with even gutters and keep it clear of the frame edge.",
-        "- The other case is a minimal brand poster: one alignment, headline about three times the subheadline, one subheadline, one CTA, generous air. Decide which one the brief is asking for before you write a single line about type.",
-        "- Type must separate from the subject: keep the headline's value clearly apart from the product's own colour — a deeper shade of the same hue works, the identical shade does not. The subheadline uses the same ink, lighter; the CTA is a solid field with light type.",
-        "- If you use a small Latin eyebrow, set it around a third of the headline's size with wide tracking; below that it reads as noise, so drop it.",
-        "- Tie the copy to the product rather than parking it in the opposite corner: let the headline block and the product share an edge, a column or a sightline, so the eye travels between them.",
-        "- Style: name the look concretely — light quality and direction, palette and how it separates from the product, texture and grain, the mood and the genre it belongs to. Prefer concrete words over vague praise like beautiful or high quality.",
-        "- Be generous: props, texture, atmosphere and small decorative details are welcome — the frame should never look empty.",
-        "- Keep every [image N] marker where it belongs.",
-        "- Read the brief for copy, not only for intent. A product name, a selling point, and event or offer words (新品上市 / 首发 / 上新 / 限时 / 双11 / new arrival) are content: quote them verbatim in the user's language as the headline or subheadline, and let the strongest of them be the headline. Never flatten them into an English adjective such as a launch poster.",
-        "- Keep the brief recognisable in what you write: quote the user's own phrases, keep the product name exactly as they typed it (you may add an English gloss after it), and reuse their tone words.",
-        "- Copy the user wrote goes in exactly as written, marks and all. Only when their brief carries no copy at all, write it in that platform's own voice — for 小红书 that means short punchy lines, a hooky headline, 「」/ · / ！ used with intent, and a short Latin tagline is welcome next to the Chinese.",
-        "- Type pairing: when Chinese and Latin lines both appear, pair them on purpose — the Chinese headline carries the weight, the Latin line is set in wide-tracked caps at the size the recipe above allows.",
-        light ? "- Write English, 60–120 words, one or two short paragraphs." : "- Write English, 140–220 words, plain prose in 2–4 short paragraphs.",
-        '- Describe positively. At most one short exclusion clause if it really matters. No rule lists, no "do not", no headings, no bullets, no numbering, no JSON.',
-        "- Follow the visual language the brief implies and commit to it fully — photography, 3D render, flat illustration, collage, clay, anime, poster art: all fair game. When the brief names none, pick what suits this product and this platform.",
-        "- Return the prompt only: no preamble, no surrounding quotes, no code fence.",
-        "",
-        "The brief:",
-        brief || "(empty)",
-        notes ? `\nAttached notes from the user (facts — treat as true, never contradict):\n${notes}` : "",
-    ].join("\n");
-}
-
 /**
- * 把用户写的一句话补全成一段可直接出图的完整提示词。
- * 保留用户原意与原话，只补场景、构图、光线、配色和氛围，不加硬性约束。
+ * 画布的提示词 / 表达优化，底层复用自由生图的 `optimizeStudioPrompt`。
+ *
+ * - `image`：与自由生图完全一致的通用画面提示词补全；
+ * - `video`：补全动作、运镜与画面节奏；
+ * - `text`：与对话工作台一致的表达清晰化润色；
+ * - `audio`：不改原意、不扩写的轻度口播润色。
+ *
+ * 画布特有的 `@[node:id]` 引用在发送前映射为「图片N」或 `[[REF_N]]`，
+ * 返回后再精确还原回原节点 token，防止芯片丢失或误把普通文本变成引用。
  */
-export async function optimizeCanvasPrompt(config: AiConfig, input: CanvasPromptOptimizeInput): Promise<CanvasPromptOptimizeResult> {
-    // 读不出来的参考图直接剔除：编号要和图片顺序对齐，带着空位会错位
-    const readable = (await Promise.all(input.references.map(async (item) => ({ nodeId: item.nodeId, dataUrl: await imageToDataUrl(item.image) })))).filter((item) => item.dataUrl);
-    if (input.references.length && !readable.length) throw new Error("prompt optimization: no readable reference image");
-    const nodeIds = readable.map((item) => item.nodeId);
-    const notes = (input.texts ?? []).map((item) => item.text.trim().slice(0, 600)).filter(Boolean).join("\n---\n");
-    const messages: AiTextMessage[] = [
-        {
-            role: "user",
-            content: [{ type: "text", text: buildOptimizePrompt(replaceReferenceTokens(input.prompt, nodeIds), readable.length, notes, input.level ?? "light") }, ...readable.map((item) => ({ type: "image_url" as const, image_url: { url: item.dataUrl } }))],
-        },
-    ];
-    const requestConfig: AiConfig = { ...config, model: resolveModelForCapability(config, undefined, "text") };
-    const { signal, cleanup } = withTimeout(input.signal, OPTIMIZE_TIMEOUT_MS);
-    let raw = "";
-    try {
-        raw = await requestImageQuestion(requestConfig, messages, () => {}, { signal });
-    } finally {
-        cleanup();
+export async function optimizeCanvasPrompt(config: AiConfig, input: CanvasPromptOptimizeInput): Promise<string> {
+    const mode = input.mode ?? "image";
+    // 音频模式不传参考图；其余模式剔除不可读图片并最多取前 4 张，与 optimizeStudioPrompt 顺序一致
+    const readable = mode === "audio"
+        ? []
+        : (await Promise.all(input.references.map(async (item) => ({ ...item, dataUrl: await imageToDataUrl(item.image).catch(() => "") }))))
+              .filter((item) => item.dataUrl)
+              .slice(0, 4);
+
+    const imageNodeIds = readable.map((item) => item.nodeId);
+    const referencedImageIndexes = new Set<number>();
+    const otherNodeIds: string[] = [];
+
+    const normalizedPrompt = input.prompt.replace(REFERENCE_TOKEN, (_, nodeId: string) => {
+        const imageIndex = imageNodeIds.indexOf(nodeId);
+        if (imageIndex >= 0) {
+            referencedImageIndexes.add(imageIndex);
+            return imageReferenceLabel(imageIndex);
+        }
+        let otherIndex = otherNodeIds.indexOf(nodeId);
+        if (otherIndex < 0) {
+            otherIndex = otherNodeIds.length;
+            otherNodeIds.push(nodeId);
+        }
+        return `[[REF_${otherIndex + 1}]]`;
+    });
+
+    const readyReferences: ReferenceImage[] = readable.map((item) => ({ ...item.image, dataUrl: item.dataUrl, storageKey: undefined }));
+    const baseSystemPrompt = MODE_SYSTEM_PROMPT[mode];
+    // 生图模式默认复用自由生图提示词；仅当正文含非图片节点占位 [[REF_N]] 时补一句原样保留约束
+    const systemPrompt = baseSystemPrompt
+        ?? (otherNodeIds.length
+            ? `${STUDIO_OPTIMIZE_SYSTEM_PROMPT}\n\n补充规则：原文中出现的 \`[[REF_N]]\` 是画布引用标记，必须原样保留，不得修改、翻译或删除。`
+            : undefined);
+
+    let optimized = await optimizeStudioPrompt(config, {
+        prompt: normalizedPrompt,
+        references: readyReferences,
+        systemPrompt,
+        signal: input.signal,
+    });
+
+    if (referencedImageIndexes.size) {
+        optimized = optimized.replace(IMAGE_LABEL_PATTERN, (match, indexText: string) => {
+            const index = Number(indexText) - 1;
+            const nodeId = referencedImageIndexes.has(index) ? imageNodeIds[index] : undefined;
+            return nodeId ? `@[node:${nodeId}]` : match;
+        });
     }
-    const prompt = restoreReferenceTokens(cleanOutput(raw), nodeIds);
-    if (!prompt) throw new Error("prompt optimization: empty result");
-    return { prompt };
+
+    if (otherNodeIds.length) {
+        optimized = optimized.replace(OTHER_REF_PATTERN, (match, indexText: string) => {
+            const nodeId = otherNodeIds[Number(indexText) - 1];
+            return nodeId ? `@[node:${nodeId}]` : match;
+        });
+    }
+
+    return optimized;
 }

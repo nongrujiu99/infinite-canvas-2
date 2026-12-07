@@ -700,7 +700,7 @@ function InfiniteCanvasPage() {
  : "image";
  const model = suggestedMode === "text" ? effectiveConfig.textModel : suggestedMode === "video" ? effectiveConfig.videoModel : suggestedMode === "audio" ? effectiveConfig.audioModel : effectiveConfig.imageModel || effectiveConfig.model;
  const metadata: CanvasNodeMetadata | undefined = type === CanvasNodeType.Config
- ? { generationMode: suggestedMode, generationSettings: { [suggestedMode]: suggestedMode === "image" ? { model, size: defaultImageGenerationSize(effectiveConfig.size), quality: "high", count: 1 } : { model, size: effectiveConfig.size, count: 1 } } }
+ ? { generationMode: suggestedMode, generationSettings: { [suggestedMode]: suggestedMode === "image" ? { model, size: defaultImageGenerationSize(effectiveConfig.size), count: 1 } : { model, size: effectiveConfig.size, count: 1 } } }
  : nodeMetadata;
  const newNode = {
  ...createCanvasNode(type, pending.position, metadata),
@@ -896,7 +896,7 @@ function InfiniteCanvasPage() {
  const targetPosition = position || getCanvasCenter();
  const configMetadata =
  type === CanvasNodeType.Config
- ? { generationSettings: { image: { model: effectiveConfig.imageModel || effectiveConfig.model, size: defaultImageGenerationSize(effectiveConfig.size), quality: "high", count: 1 } } }
+ ? { generationSettings: { image: { model: effectiveConfig.imageModel || effectiveConfig.model, size: defaultImageGenerationSize(effectiveConfig.size), count: 1 } } }
  : undefined;
  const newNode = {
  ...createCanvasNode(type, targetPosition, { ...configMetadata, ...metadata }),
@@ -1928,7 +1928,7 @@ function InfiniteCanvasPage() {
  const configNode = {
  ...createCanvasNode(CanvasNodeType.Config, { x: node.position.x + node.width + 96 + configSpec.width / 2, y: node.position.y + node.height / 2 }, {
  generationMode: "image",
- generationSettings: { image: { model: effectiveConfig.imageModel || effectiveConfig.model, size: defaultImageGenerationSize(effectiveConfig.size), quality: "high", count: 1 } },
+ generationSettings: { image: { model: effectiveConfig.imageModel || effectiveConfig.model, size: defaultImageGenerationSize(effectiveConfig.size), count: 1 } },
  composerContent: sourceImage ? t("canvas.reverseToImage", { imageId: sourceImage.id, textId: node.id }) : `@[node:${node.id}]`,
  }),
  title: t("canvas.projectPage.reverseToImageTitle"),
@@ -2398,7 +2398,7 @@ function InfiniteCanvasPage() {
  if (!node.metadata?.content) return;
  const operation = activeOperationNodeId ? nodesRef.current.find((item) => item.id === activeOperationNodeId) : undefined;
  const ratio = inferMediaRatio(`${node.metadata.naturalWidth || node.width}x${node.metadata.naturalHeight || node.height}`);
- const generationConfig = { ...buildGenerationConfig(effectiveConfig, undefined, "image"), model: payload.model, quality: payload.scale, size: computeMediaSize(payload.scale, ratio), count: "1" };
+ const generationConfig = { ...buildGenerationConfig(effectiveConfig, undefined, "image"), model: payload.model, quality: payload.scale, size: computeMediaSize(payload.scale, ratio), background: "", count: "1" };
  if (!supportsImageEditModel(effectiveConfig, payload.model, "superResolve")) {
  message.error(t("canvas.editors.noCompatibleEditModel"));
  return;

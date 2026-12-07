@@ -272,17 +272,19 @@ function closestGeminiAspectRatio(value: string) {
 }
 
 function resolveGeminiImageSize(quality: string, dimensions: { width: number; height: number } | null) {
+    // 明确选了像素分辨率（如 1K / 2K / 4K）时优先按分辨率发 imageSize，避免被质量档位（如默认的 high -> 4K）覆盖
+    if (dimensions) {
+        const size = `${dimensions.width}x${dimensions.height}`;
+        const scale = inferMediaScale(size);
+        if (Object.values(imageSizePresets[scale]).includes(size)) return scale.toUpperCase();
+        const edge = Math.max(dimensions.width, dimensions.height);
+        if (edge <= 768) return "512";
+        if (edge <= 1536) return "1K";
+        if (edge <= 3072) return "2K";
+        return "4K";
+    }
     const normalizedQuality = normalizeQuality(quality);
-    if (normalizedQuality) return GEMINI_IMAGE_SIZE_BY_QUALITY[normalizedQuality];
-    if (!dimensions) return undefined;
-    const size = `${dimensions.width}x${dimensions.height}`;
-    const scale = inferMediaScale(size);
-    if (Object.values(imageSizePresets[scale]).includes(size)) return scale.toUpperCase();
-    const edge = Math.max(dimensions.width, dimensions.height);
-    if (edge <= 768) return "512";
-    if (edge <= 1536) return "1K";
-    if (edge <= 3072) return "2K";
-    return "4K";
+    return normalizedQuality ? GEMINI_IMAGE_SIZE_BY_QUALITY[normalizedQuality] : undefined;
 }
 
 function resolveImageSource(item: Record<string, unknown>, baseUrl?: string) {
@@ -540,7 +542,7 @@ function withApiQuery(url: string, params: Record<string, string>) {
     return `${url}${url.includes("?") ? "&" : "?"}${query}`;
 }
 
-function geminiApiUrl(config: Pick<AiConfig, "baseUrl" | "model" | "apiFormat" | "apiKey">, action?: "generateContent" | "streamGenerateContent") {
+export function geminiApiUrl(config: Pick<AiConfig, "baseUrl" | "model" | "apiFormat" | "apiKey">, action?: "generateContent" | "streamGenerateContent") {
     const baseUrl = geminiBaseUrl(config);
     if (!action) {
         // 仅 Gemini 支持模型列表；Vertex AI（含 Express Mode）严禁调用 /models，此处只返回 Gemini 列表端点。
@@ -559,7 +561,7 @@ function geminiApiUrl(config: Pick<AiConfig, "baseUrl" | "model" | "apiFormat" |
     return withLocalProxy(url);
 }
 
-function geminiHeaders(config: Pick<AiConfig, "apiKey" | "apiFormat" | "baseUrl">): Record<string, string> {
+export function geminiHeaders(config: Pick<AiConfig, "apiKey" | "apiFormat" | "baseUrl">): Record<string, string> {
     // Express Mode：密钥已在 URL ?key= 里，这里既不加 Bearer 也不加 x-goog-api-key。
     if (isVertexFormat(config) && isVertexExpressMode(config)) {
         return { "Content-Type": "application/json" };
@@ -1203,10 +1205,14 @@ function isSameStreamedCall(a: string, b: string): boolean {
     return a === b || a.startsWith(b) || b.startsWith(a);
 }
 
-function parseGeminiToolResponse(payload: GeminiPayload): ToolResponseResult {
+export function parseGeminiToolResponse(payload: GeminiPayload): ToolResponseResult {
     validateGeminiPayload(payload);
     const parts = payload.candidates?.flatMap((candidate) => candidate.content?.parts || []) || [];
-    const content = parts.map((part) => part.text || "").join("");
+    // thought: true 属于模型内部思考，只归入 thinking，不能混进给用户的正式正文 content
+    const content = parts
+        .filter((part) => part.thought !== true)
+        .map((part) => part.text || "")
+        .join("");
     const thinking = parts
         .filter((part) => part.thought === true)
         .map((part) => part.text || "")
@@ -1376,7 +1382,7 @@ async function requestGeminiImagesOnce(config: AiConfig, prompt: string, referen
  * 严禁携带 seed / temperature / topP / topK 等文本采样参数——这些参数会导致请求被拒或行为异常。
  * 这里显式只保留生图所需的字段，imageSize 必须是大写 "1K" / "2K" / "4K"。
  */
-function buildGeminiImageGenerationConfig(config: AiConfig, responseModalities: string[] = GEMINI_IMAGE_MODALITIES[0]): Record<string, unknown> {
+export function buildGeminiImageGenerationConfig(config: AiConfig, responseModalities: string[] = GEMINI_IMAGE_MODALITIES[0]): Record<string, unknown> {
     // resolveGeminiImageConfig 返回 { imageConfig: { aspectRatio?, imageSize? } } 或 {}。
     return { responseModalities, ...resolveGeminiImageConfig(config) };
 }

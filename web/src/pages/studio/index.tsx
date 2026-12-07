@@ -1,12 +1,13 @@
 import { App, Button, Spin, Tooltip } from "antd";
 import { AlertTriangle, Sparkles, Square } from "lucide-react";
 import { nanoid } from "nanoid";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { findEcomAngle } from "@/constant/ecom/categories";
 import { STUDIO_ENTRY_LABEL_KEY } from "@/constant/studio/modes";
 import { PageHeader } from "@/components/layout/page-header";
+import { supportsImageEditModel } from "@/lib/canvas/image-edit-preferences";
 import { composeFramedProduct } from "@/lib/ecom/frame-compose";
 import { describeSubjectBox, displaySubjectBox } from "@/lib/ecom/framing";
 import { buildEcomPrompt, normalizeExtraPrompt } from "@/lib/ecom/prompt-builder";
@@ -18,8 +19,16 @@ import { cn } from "@/lib/utils";
 import { digestAngleOf } from "@/services/api/ecom";
 import { ECOM_ENDPOINT_LABEL, requestEcomImage, type EcomImageOutput } from "@/services/api/ecom-image";
 import { uploadImage } from "@/services/image-storage";
-import { digestsOf, useEcomStudioStore, useStudioMode, type StudioResult } from "@/stores/studio/use-ecom-studio-store";
-import { isModelChannelConfigured, modelOptionName, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
+import {
+    beginStudioGenerate,
+    cancelStudioGenerate,
+    digestsOf,
+    finishStudioGenerate,
+    useEcomStudioStore,
+    useStudioMode,
+    type StudioResult,
+} from "@/stores/studio/use-ecom-studio-store";
+import { isModelChannelConfigured, modelOptionName, resolveModelChannel, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
 import { EditInputs } from "./components/edit-inputs";
 import { ExtraPromptField } from "./components/extra-prompt-field";
@@ -39,7 +48,6 @@ export default function EcomStudioPage() {
     const { message } = App.useApp();
     const config = useEffectiveConfig();
     const [managerOpen, setManagerOpen] = useState(false);
-    const abortRef = useRef<AbortController | null>(null);
 
     const productImage = useEcomStudioStore((state) => state.productImage);
     // 入口只有两个；生成路径由「入口 + 有没有参考图」派生，图数一变自动跟着变
@@ -51,9 +59,8 @@ export default function EcomStudioPage() {
     const anglePolicy = useEcomStudioStore((state) => state.anglePolicy);
     const targetAngle = useEcomStudioStore((state) => state.targetAngle);
     const references = useEcomStudioStore((state) => state.references);
-    const ratio = useEcomStudioStore((state) => state.ratio);
-    const scale = useEcomStudioStore((state) => state.scale);
-    const count = useEcomStudioStore((state) => state.count);
+    const output = useEcomStudioStore((state) => state.outputByEntry[state.entry]);
+    const { ratio, scale, count, model } = output;
     const subjectScale = useEcomStudioStore((state) => state.subjectScale);
     const subjectAnchor = useEcomStudioStore((state) => state.subjectAnchor);
     const subjectBox = useEcomStudioStore((state) => state.subjectBox);
@@ -63,17 +70,18 @@ export default function EcomStudioPage() {
     const extraPrompt = useEcomStudioStore((state) => state.extraPrompt);
     const promptDraft = useEcomStudioStore((state) => state.prompt);
     const editInputs = useEcomStudioStore((state) => state.editInputs);
-    const model = useEcomStudioStore((state) => state.model);
-    const generating = useEcomStudioStore((state) => state.generating);
-    const generateError = useEcomStudioStore((state) => state.generateError);
+    const runs = useEcomStudioStore((state) => state.runs);
+    const currentRun = runs[entry];
+    const generating = currentRun.generating;
+    const visibleGenerateError = currentRun.error;
     const setTargetAngle = useEcomStudioStore((state) => state.setTargetAngle);
     const setModel = useEcomStudioStore((state) => state.setModel);
-    const addResults = useEcomStudioStore((state) => state.addResults);
-    const markDelivered = useEcomStudioStore((state) => state.markDelivered);
-    const setGenerating = useEcomStudioStore((state) => state.setGenerating);
-    const setGenerateError = useEcomStudioStore((state) => state.setGenerateError);
-    const setGenerateNotice = useEcomStudioStore((state) => state.setGenerateNotice);
-    const setLastEndpoint = useEcomStudioStore((state) => state.setLastEndpoint);
+    const deliverResult = useEcomStudioStore((state) => state.deliverResult);
+    const beginRun = useEcomStudioStore((state) => state.beginRun);
+    const endRun = useEcomStudioStore((state) => state.endRun);
+    const setRunError = useEcomStudioStore((state) => state.setRunError);
+    const setRunNotice = useEcomStudioStore((state) => state.setRunNotice);
+    const setRunEndpoint = useEcomStudioStore((state) => state.setRunEndpoint);
 
     const digests = useMemo(() => digestsOf(references), [references]);
     // 视觉配方是画面唯一的来源：没选过用默认配方，选中的被删掉也会回退默认
@@ -88,6 +96,7 @@ export default function EcomStudioPage() {
     const coveredFields = useMemo(() => styleCoveredFields(digests), [digests]);
 
     const activeModel = model || config.model || config.imageModel;
+    const activeApiFormat = resolveModelChannel(config, activeModel).apiFormat;
     // 凭据挂在渠道上，不是顶层字段：按模型反查渠道才是准确判断
     const channelReady = isModelChannelConfigured(config, activeModel);
     const isProduct = entry === "product";
@@ -97,15 +106,16 @@ export default function EcomStudioPage() {
 
     const buildRequestConfig = useCallback((): AiConfig => {
         const rawSize = imageSizePresets[scale]?.[ratio] ?? imageSizePresets["2k"]["1:1"];
-        const requestSize = adaptMediaSizeToModel(rawSize, activeModel, config.apiFormat);
+        const requestSize = adaptMediaSizeToModel(rawSize, activeModel, activeApiFormat);
         /*
          * 透明背景只随文生图/图生图发出：产品图模式的背景由视觉配方写死在提示词里，
          * 再让接口去掉背景，等于让模型一边画布景一边抠掉它。产品图模式保持空值，
          * 请求与加这个开关之前逐字一致。
          */
         const background = !isProduct && transparentBackground ? "transparent" : "";
-        return { ...config, model: activeModel, size: requestSize, count: String(count), background };
-    }, [activeModel, config, count, isProduct, ratio, scale, transparentBackground]);
+        // 同步把 scale 写入 quality：避免全局默认 quality: "high" 覆盖工作台选的 1K/2K 档位
+        return { ...config, model: activeModel, size: requestSize, quality: scale, count: String(count), background };
+    }, [activeApiFormat, activeModel, config, count, isProduct, ratio, scale, transparentBackground]);
 
     /**
      * 用户动过构图才有值。默认「自动 + 居中」时为 null：
@@ -132,20 +142,32 @@ export default function EcomStudioPage() {
             return;
         }
 
-        const controller = new AbortController();
-        abortRef.current = controller;
-        setGenerating(true);
-        setGenerateError(undefined);
-        setGenerateNotice(undefined);
+        // 冻结本次生成的入口与参数快照：途中切换到另一入口并发起另一批生成时互不干扰
+        const runEntry = entry;
+        const runRatio = ratio;
+        const runScale = scale;
+        const runIsProduct = isProduct;
+        const runTransparent = transparentBackground;
+        const controller = beginStudioGenerate(runEntry);
+        beginRun(runEntry, { count, ratio: runRatio });
         try {
+            const requestConfig = buildRequestConfig();
+            // 未选具体目标机位时不进入换角重建，避免用原角度或默认角度白白破坏保真度
+            const effectiveAnglePolicy = anglePolicy === "change" && targetAngle ? "change" : "keep";
             /*
-             * 构图动过就先把产品按框合成进成片画布，再照这张图生成。
-             * 提示词里的百分比对模型只是弱约束，它常按自己的审美重新构图；布局一旦画进输入图，
-             * 模型要做的只剩「把白底换成场景」，位置与大小才真的咬得住。
-             * 没动过构图、或合成失败（跨域 / 解码 / 画布不可用）时照旧提交原图，行为与以前一致。
+             * 构图动过且处于「保持原角度」时，先把产品按框合成进成片画布，再照这张图生成。
+             * 换角模式下产品需要按新视角三维重建，绝不能锁定旧角度像素做原位换背景，
+             * 改为提交原图并走 [Framing] 的非锁定构图引导。
              */
-            const composed = productSubject && activeFraming ? await composeFramedProduct({ source: productSubject.image.dataUrl, box: activeFraming, ratio, size: parsePixelSize(buildRequestConfig().size) }) : null;
+            const composed =
+                productSubject && activeFraming && effectiveAnglePolicy === "keep"
+                    ? await composeFramedProduct({ source: productSubject.image.dataUrl, box: activeFraming, ratio: runRatio, size: parsePixelSize(requestConfig.size) })
+                    : null;
             const framingLocked = Boolean(composed);
+
+            // 只有模型支持多图、且确实有拆解完成的参考图时才随请求提交；避免切到不支持多图模型时仍硬发参考图
+            const multiImageOk = supportsImageEditModel(config, activeModel, "reference", 2);
+            const referenceImages: ReferenceImage[] = productSubject && withReferenceImage && multiImageOk ? references.filter((item) => item.status === "done").map((item) => item.image) : [];
 
             /*
              * 产品图走配方拼提示词；文生图把用户写的那段原样发出去，
@@ -155,30 +177,44 @@ export default function EcomStudioPage() {
                 ? buildEcomPrompt({
                       analysis: analysis ?? { category: "other", subject: "the product" },
                       style: productSubject.style,
-                      angle: (anglePolicy === "change" ? targetAngle : undefined) ?? analysis?.angle ?? "three-quarter",
+                      angle: (effectiveAnglePolicy === "change" ? targetAngle : undefined) ?? analysis?.angle ?? "three-quarter",
                       palette: paletteIndex < 0 ? pickPaletteForProduct(productSubject.style, analysis?.mainColor) : paletteOf(productSubject.style, paletteIndex),
                       digests,
-                      anglePolicy,
-                      withReferenceImage,
+                      anglePolicy: effectiveAnglePolicy,
+                      withReferenceImage: referenceImages.length > 0,
+                      referenceImageCount: referenceImages.length,
                       showRiser,
                       // 留空时与旧版提示词逐字一致，等于这个功能不存在
                       extraPrompt,
                       // 构图默认「自动 + 居中」，此时不产生 [Framing]，同样逐字一致
-                      frameRatio: ratio,
+                      frameRatio: runRatio,
                       subjectScale,
                       subjectAnchor,
-                      subjectBox: composed ? activeFraming : subjectBox,
+                      subjectBox: composed ? activeFraming : activeFraming ?? subjectBox,
                       framingLocked,
+                      frameRect: composed?.frameRect ?? null,
                   })
                 : promptText;
 
-            // 只有模型支持多图时才把参考图一起提交，否则只发产品图，任何 edit 模型都能用；自由生图把参考图按顺序全发，没有就是纯文生图
-            const referenceImages: ReferenceImage[] = productSubject && withReferenceImage ? references.filter((item) => item.status === "done").map((item) => item.image) : [];
-            const submit: ReferenceImage[] = productSubject ? [composed ? { ...productSubject.image, dataUrl: composed.dataUrl } : productSubject.image, ...referenceImages] : editInputs;
+            // 合成画布必须摘掉原图 storageKey：imageToDataUrl 优先读 storageKey，留着会把原始未构图产品图发出去
+            const submit: ReferenceImage[] = productSubject
+                ? [
+                      composed
+                          ? {
+                                ...productSubject.image,
+                                name: composed.maskDataUrl ? "framed-product.png" : "framed-product.jpg",
+                                type: composed.maskDataUrl ? "image/png" : "image/jpeg",
+                                dataUrl: composed.dataUrl,
+                                storageKey: undefined,
+                            }
+                          : productSubject.image,
+                      ...referenceImages,
+                  ]
+                : editInputs;
 
             // 结果卡片的身份信息：产品图记配方与机位，自由生图按有没有参考图记提示词首句或输入张数
             const snapshot: Pick<StudioResult, "mode" | "label" | "styleId" | "anglePolicy" | "extraPrompt"> = productSubject
-                ? { mode: "product", label: productSubject.style.name, styleId: productSubject.style.id, anglePolicy, extraPrompt: normalizeExtraPrompt(extraPrompt) || undefined }
+                ? { mode: "product", label: productSubject.style.name, styleId: productSubject.style.id, anglePolicy: effectiveAnglePolicy, extraPrompt: normalizeExtraPrompt(extraPrompt) || undefined }
                 : mode === "edit"
                   ? { mode: "edit", label: t("studio.result.labelEdit", { count: editInputs.length }) }
                   : { mode: "text", label: promptLabel(promptText) };
@@ -197,30 +233,32 @@ export default function EcomStudioPage() {
                  * 核对透明底时看落库后的 blob，而不是 `image.dataUrl`：
                  * 中转站在响应里给的是 http 地址（不是 base64 data URL），本地没有字节可读。
                  */
-                if (!isProduct && transparentBackground && (await imageHasAlphaChannel(uploaded.url)) === false) opaqueTransparentResults += 1;
-                addResults([
-                    {
-                        id: nanoid(),
-                        dataUrl: uploaded.url,
-                        storageKey: uploaded.storageKey,
-                        width: uploaded.width,
-                        height: uploaded.height,
-                        bytes: uploaded.bytes,
-                        mimeType: uploaded.mimeType,
-                        prompt,
-                        ...snapshot,
-                        ratio,
-                        requestSize: imageSizePresets[scale]?.[ratio] ?? "",
-                        createdAt: new Date().toISOString(),
-                    },
-                ]);
-                // 骨架卡跟着减一：逐张出图时这才是「第几张已经好了」的真实进度
-                markDelivered();
+                if (!runIsProduct && runTransparent && (await imageHasAlphaChannel(uploaded.url)) === false) opaqueTransparentResults += 1;
+                deliverResult(runEntry, {
+                    id: nanoid(),
+                    dataUrl: uploaded.url,
+                    storageKey: uploaded.storageKey,
+                    width: uploaded.width,
+                    height: uploaded.height,
+                    bytes: uploaded.bytes,
+                    mimeType: uploaded.mimeType,
+                    prompt,
+                    ...snapshot,
+                    ratio: runRatio,
+                    requestSize: imageSizePresets[runScale]?.[runRatio] ?? "",
+                    createdAt: new Date().toISOString(),
+                });
             };
 
+            // 透明底产品图 + 保角 + 无额外提交参考图时，透传构图 mask 给 gpt-image 精确锁位
+            const framingMask: ReferenceImage | undefined =
+                productSubject && effectiveAnglePolicy === "keep" && !referenceImages.length && composed?.maskDataUrl
+                    ? { id: "framing-mask", name: "framing-mask.png", type: "image/png", dataUrl: composed.maskDataUrl }
+                    : undefined;
+
             // 中转站按模型声明兼容端点，这里按模型自动挑能用的那条，不假设一定是 images/edits
-            const { images, endpoint, failed, canceled } = await requestEcomImage(buildRequestConfig(), prompt, submit, { signal: controller.signal, onImage: stamp });
-            setLastEndpoint(ECOM_ENDPOINT_LABEL[endpoint]);
+            const { images, endpoint, failed, canceled } = await requestEcomImage(requestConfig, prompt, submit, { signal: controller.signal, onImage: stamp, mask: framingMask });
+            setRunEndpoint(runEntry, ECOM_ENDPOINT_LABEL[endpoint]);
             if (!images.length) throw new Error(t("studio.generate.emptyResult"));
             /*
              * 两条交付提示都落在结果区常驻，而不是弹一下就没的 toast：
@@ -230,28 +268,34 @@ export default function EcomStudioPage() {
             // 要了 N 张只出了 M 张：结果照常保留，但要明确告诉用户少的是哪几张
             if (failed > 0) notices.push(t("studio.generate.partial", { count: failed }));
             if (opaqueTransparentResults > 0) notices.push(t("studio.generate.transparentMissing"));
-            if (notices.length) setGenerateNotice(notices.join(" "));
+            if (notices.length) setRunNotice(runEntry, notices.join(" "));
             if (canceled) message.info(t("studio.generate.canceledKept", { count: images.length }));
         } catch (error) {
             const aborted = controller.signal.aborted;
             const text = aborted ? t("studio.generate.canceled") : error instanceof Error ? error.message : t("studio.generate.failed");
-            setGenerateError(text);
+            setRunError(runEntry, text);
             if (!aborted) message.error(text);
         } finally {
-            abortRef.current = null;
-            setGenerating(false);
+            finishStudioGenerate(runEntry, controller);
+            endRun(runEntry);
         }
     }, [
         activeFraming,
-        addResults,
+        activeModel,
         analysis,
         anglePolicy,
+        beginRun,
         buildRequestConfig,
         channelReady,
+        config,
+        count,
+        deliverResult,
         digests,
         editInputs,
+        endRun,
+        entry,
+        extraPrompt,
         isProduct,
-        markDelivered,
         message,
         mode,
         paletteIndex,
@@ -260,21 +304,23 @@ export default function EcomStudioPage() {
         ratio,
         references,
         scale,
-        setGenerateError,
-        setGenerateNotice,
-        setGenerating,
-        setLastEndpoint,
+        setRunEndpoint,
+        setRunError,
+        setRunNotice,
         showRiser,
         style,
+        subjectAnchor,
+        subjectBox,
+        subjectScale,
         t,
         targetAngle,
+        transparentBackground,
         withReferenceImage,
-        extraPrompt,
     ]);
 
     const handleCancel = useCallback(() => {
-        abortRef.current?.abort();
-    }, []);
+        cancelStudioGenerate(entry);
+    }, [entry]);
 
     const angleLabel = anglePolicy === "change" && targetAngle ? findEcomAngle(targetAngle)?.name : undefined;
     // 构图动过才写进摘要，默认「自动」时摘要与以前一样
@@ -297,9 +343,12 @@ export default function EcomStudioPage() {
      * 这里补一句当场就能验证的动作，不用先去后台查配置。
      */
     const supplyHint = useMemo(() => {
-        if (!generateError || !/价差|供应|price\s*(?:range|difference)|supply/i.test(generateError)) return "";
-        return references.length ? t("studio.generate.supplyPriceHintWithRef") : t("studio.generate.supplyPriceHint");
-    }, [generateError, references.length, t]);
+        if (!visibleGenerateError || !/价差|供应|price\s*(?:range|difference)|supply/i.test(visibleGenerateError)) return "";
+        const hasRef = isProduct ? withReferenceImage && references.some((item) => item.status === "done") : editInputs.length > 0;
+        return hasRef ? t("studio.generate.supplyPriceHintWithRef") : t("studio.generate.supplyPriceHint");
+    }, [editInputs.length, isProduct, references, t, visibleGenerateError, withReferenceImage]);
+
+    const runningEntries = useMemo(() => ({ product: runs.product.generating, free: runs.free.generating }), [runs.free.generating, runs.product.generating]);
 
     /*
      * 渠道状态胶囊：xl 以下留在页头右上角；xl 以上同一信息收进竖栏底部，
@@ -325,7 +374,7 @@ export default function EcomStudioPage() {
                      * xl 以下竖栏放不下（会把结果墙压到 300px 出头），标题回到顶部、模式变成一条横向分段。
                      */}
                     <PageHeader title={t("navigation.image")} description={t("studio.subtitle")} className="mb-3 shrink-0 xl:hidden" actions={channelChip} />
-                    <ModeSegment entry={entry} onSelect={setEntry} className="mb-3 shrink-0 sm:max-w-[14rem] xl:hidden" />
+                    <ModeSegment entry={entry} onSelect={setEntry} runningEntries={runningEntries} className="mb-3 shrink-0 sm:max-w-[14rem] xl:hidden" />
 
                     {/*
                      * 三栏：模式竖栏（xl 以上）｜控制区（自己滚动，生成条常驻底部）｜结果墙。
@@ -336,6 +385,7 @@ export default function EcomStudioPage() {
                         <ModeRail
                             entry={entry}
                             onSelect={setEntry}
+                            runningEntries={runningEntries}
                             channelReady={channelReady}
                             modelName={modelOptionName(activeModel)}
                             subtitle={t("studio.subtitle")}
@@ -345,23 +395,21 @@ export default function EcomStudioPage() {
                         <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
                             <div className="min-h-0 flex-1 overflow-y-auto">
                                 {isProduct ? (
-                                    <div className="grid sm:min-h-full sm:grid-cols-2 sm:divide-x sm:divide-border">
-                                        <div className="flex min-w-0 flex-col divide-y divide-border">
+                                    <div className="flex flex-col divide-y divide-border">
+                                        {/* 01 传图并排：左产品图（必填），右参考图（可选） */}
+                                        <div className="grid divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
                                             <ProductUploader config={config} />
+                                            <ReferenceSlot config={config} />
+                                        </div>
+                                        {/* 02 视觉配方（整宽 4 列）+ 手写补充 */}
+                                        <div>
                                             <StyleGrid categoryId={analysis?.category} coveredFields={coveredFields} onOpenManager={() => setManagerOpen(true)} />
-                                            {/*
-                                             * 手写补充独立成块，不挂在 02 里。
-                                             * 它进的是 [Operator notes]，四条生成路径共用，作用域只到场景层；
-                                             * 放进配方区块会让人以为它只对配方生效，区块一折叠还会把它一起收走。
-                                             */}
-                                            <div className="px-3.5 py-2.5 sm:px-4">
+                                            <div className="border-t border-border/60 px-3.5 py-2.5 sm:px-4">
                                                 <ExtraPromptField bare />
                                             </div>
                                         </div>
-                                        <div className="flex min-w-0 flex-col divide-y divide-border">
-                                            <ReferenceSlot config={config} />
-                                            <StudioSettings config={config} onModelChange={setModel} />
-                                        </div>
+                                        {/* 03 输出参数（一排四格 + 原位弹出机位/构图浮层） */}
+                                        <StudioSettings config={config} onModelChange={(value) => setModel(value, "product")} />
                                     </div>
                                 ) : (
                                     /*
@@ -377,7 +425,7 @@ export default function EcomStudioPage() {
                                             </div>
                                         </StudioSection>
                                         <StudioSection index="02" title={t("studio.settings.outputTitle")}>
-                                            <OutputSettings config={config} onModelChange={setModel} />
+                                            <OutputSettings config={config} onModelChange={(value) => setModel(value, "free")} />
                                         </StudioSection>
                                     </div>
                                 )}
@@ -417,11 +465,11 @@ export default function EcomStudioPage() {
                                     {isProduct && !productImage ? ` · ${t("studio.generate.pickProduct")}` : ""}
                                 </p>
 
-                                {generateError ? (
+                                {visibleGenerateError ? (
                                     <div className="mt-1.5 rounded-lg bg-destructive/8 px-2 py-1">
                                         <p className="flex items-start gap-1.5 text-xs leading-4 text-destructive">
                                             <AlertTriangle className="mt-0.5 size-3 shrink-0" />
-                                            <span className="min-w-0 line-clamp-3">{generateError}</span>
+                                            <span className="min-w-0 line-clamp-3">{visibleGenerateError}</span>
                                         </p>
                                         {supplyHint ? <p className="mt-0.5 pl-4 text-xs leading-4 text-muted-foreground">{supplyHint}</p> : null}
                                     </div>

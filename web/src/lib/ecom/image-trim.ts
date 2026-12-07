@@ -25,6 +25,7 @@ const cache = new Map<string, Promise<TrimRect | null>>();
 function loadImage(src: string): Promise<HTMLImageElement> {
     return new Promise((resolve, reject) => {
         const image = new Image();
+        if (/^https?:\/\//i.test(src)) image.crossOrigin = "anonymous";
         image.onload = () => resolve(image);
         image.onerror = () => reject(new Error("image load failed"));
         image.src = src;

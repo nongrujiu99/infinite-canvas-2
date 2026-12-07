@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { Button, Image } from "antd";
-import { FileText, Group, Image as ImageIcon, Maximize2, Music2, Video, Wand2, X } from "lucide-react";
+import { FileText, Group, Image as ImageIcon, Maximize2, Music2, Sparkles, Undo2, Video, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import i18n from "@/i18n";
@@ -27,7 +27,11 @@ type CanvasConfigComposerProps = {
  expanded?: boolean;
  onExpand?: () => void;
  onOptimize?: () => void;
+ onUndoOptimize?: () => void;
  optimizing?: boolean;
+ optimizeDisabled?: boolean;
+ optimizeLabel?: string;
+ optimizeTitle?: string;
 };
 
 type Token =
@@ -40,7 +44,7 @@ type MentionState = {
 
 export const CONFIG_REFERENCE_PATTERN = /@\[node:([^\]]+)\]/g;
 
-export function CanvasConfigComposer({ nodeId, nodes, value, inputs, connectedNodes = [], onChange, onClose, embedded = false, onDisconnectReference, onStartReferenceSelection, onReorderReferences, invalidSourceIds = [], expanded = false, onExpand, onOptimize, optimizing = false }: CanvasConfigComposerProps) {
+export function CanvasConfigComposer({ nodeId, nodes, value, inputs, connectedNodes = [], onChange, onClose, embedded = false, onDisconnectReference, onStartReferenceSelection, onReorderReferences, invalidSourceIds = [], expanded = false, onExpand, onOptimize, onUndoOptimize, optimizing = false, optimizeDisabled = false, optimizeLabel, optimizeTitle }: CanvasConfigComposerProps) {
  const { t } = useTranslation();
  const theme = canvasThemes[useThemeStore((state) => state.theme)];
  const editorRef = useRef<HTMLDivElement>(null);
@@ -58,9 +62,9 @@ export function CanvasConfigComposer({ nodeId, nodes, value, inputs, connectedNo
  }, [inputs, mention]);
 
  useEffect(() => {
- if (document.activeElement === editorRef.current) return;
  const editor = editorRef.current;
- if (!editor) return;
+ if (!editor || composingRef.current) return;
+ if (document.activeElement === editor && serializeEditor(editor) === value) return;
  editor.textContent = "";
  tokens.forEach((token) => {
  if (token.type === "text") {
@@ -70,7 +74,8 @@ export function CanvasConfigComposer({ nodeId, nodes, value, inputs, connectedNo
  const input = referenceById.get(token.nodeId);
  if (input) editor.append(createReferenceChip(input, inputs, theme, setImagePreview));
  });
- }, [inputs, referenceById, theme, tokens]);
+ if (document.activeElement === editor) placeCaretAtEnd(editor);
+ }, [inputs, referenceById, theme, tokens, value]);
 
  const syncFromEditor = () => {
  const editor = editorRef.current;
@@ -139,8 +144,9 @@ export function CanvasConfigComposer({ nodeId, nodes, value, inputs, connectedNo
  </div>
  : <div className="mb-1 flex h-7 shrink-0 items-center justify-between gap-2">
  <span className="text-xs font-medium" style={{ color: theme.node.muted }}>{t("canvas.composer.title")}</span>
- <div className="flex shrink-0 items-center gap-0.5">
- {onOptimize && expanded ? <Button size="small" type="text" loading={optimizing} className="!h-7 !w-7 !min-w-7 !rounded-lg !p-0 opacity-60 hover:opacity-100" icon={<Wand2 className="size-3.5" />} onClick={onOptimize} aria-label={t("canvas.composer.optimize")} title={t("canvas.composer.optimize")} /> : null}
+ <div className="flex shrink-0 items-center gap-1">
+ {onUndoOptimize && expanded ? <Button size="small" type="text" disabled={optimizeDisabled} className="!h-7 !w-auto !rounded-lg !px-2 !text-xs opacity-75 hover:opacity-100" icon={<Undo2 className="size-3.5" />} onClick={onUndoOptimize}>{t("canvas.composer.optimizeUndo")}</Button> : null}
+ {onOptimize && expanded ? <Button size="small" type="text" loading={optimizing} disabled={optimizeDisabled} className="!h-7 !w-auto !rounded-lg !px-2 !text-xs opacity-75 hover:opacity-100" icon={<Sparkles className="size-3.5" />} onClick={onOptimize} title={optimizeTitle || t("canvas.composer.optimize")}>{optimizing ? t("canvas.composer.optimizing") : (optimizeLabel || t("canvas.composer.optimizeButton"))}</Button> : null}
  {onExpand ? <Button size="small" type="text" className="!h-7 !w-7 !min-w-7 !rounded-lg !p-0 opacity-60 hover:opacity-100" icon={<Maximize2 className="size-3.5" />} onClick={onExpand} aria-label={t("canvas.promptPanel.expandEditor")} title={t("canvas.promptPanel.expandEditor")} /> : null}
  </div>
  </div>}

@@ -41,6 +41,7 @@ export default function AgentPage() {
 
     const conversations = useAgentStore((state) => state.conversations);
     const activeId = useAgentStore((state) => state.activeConversationId);
+    const results = useAgentStore((state) => state.results);
     const createConversation = useAgentStore((state) => state.createConversation);
     const setActiveConversation = useAgentStore((state) => state.setActiveConversation);
     const addMessage = useAgentStore((state) => state.addMessage);
@@ -79,7 +80,9 @@ export default function AgentPage() {
     const imageModelHintRef = useRef(false);
 
     const activeConversation = conversations.find((conversation) => conversation.id === activeId);
+    const resultById = useMemo(() => new Map(results.map((item) => [item.id, item])), [results]);
     const activeModel = config.textModel;
+    const activeImageModel = config.imageModel;
 
     // 提问导航的数据源：只取有文本的用户消息，纯附件消息没有可定位的锚点文本，跳过
     const questions = useMemo(
@@ -157,6 +160,7 @@ export default function AgentPage() {
     }, [conversations, deleteConversation, createConversation]);
 
     const channelReady = isModelChannelConfigured(config, activeModel);
+    const imageChannelReady = isModelChannelConfigured(config, activeImageModel);
 
     const handleSend = useCallback(async () => {
         const text = input.trim();
@@ -164,14 +168,12 @@ export default function AgentPage() {
         if ((!text && !attachments.length) || running) return;
         // 只有图片没有文字时，给一个兜底提示文案
         const effectiveText = text || (attachments.length ? t("agent.defaultImagePrompt") : "");
-        if (!activeId) {
-            createConversation(effectiveText.slice(0, 20) || "新对话");
-            return;
-        }
         if (!channelReady) {
             message.warning(t("agent.noChannelHint"));
             return;
         }
+        // 首次进入空工作台时自动创建会话并直接发出本轮消息，不再吃掉第一次发送。
+        const targetId = activeId || createConversation(effectiveText.slice(0, 20) || "新对话");
         // 生图模型当对话模型时，规划与工具调用都很不稳（常见表现：把「做好了么」原样当 prompt
         // 丢给生图接口，接口返回空 → 任务失败）。这里只提醒一次，不拦着用户继续用。
         if (!imageModelHintRef.current && modelCapabilityOf(config, activeModel) === "image") {
@@ -186,14 +188,14 @@ export default function AgentPage() {
             attachments: attachments.length ? attachments : undefined,
             createdAt: new Date().toISOString(),
         };
-        addMessage(activeId, userMessage);
+        addMessage(targetId, userMessage);
         setInput("");
         setAttachments([]);
         setOptimizeUndo(undefined);
 
         // 用首条用户消息作为会话标题
         if (activeConversation && activeConversation.messages.length === 0) {
-            updateConversationTitle(activeId, effectiveText.slice(0, 20) || "新对话");
+            updateConversationTitle(targetId, effectiveText.slice(0, 20) || "新对话");
         }
 
         // 发给模型的 history 用兜底文案（只发图时 effectiveText = 默认指令），
@@ -239,8 +241,8 @@ export default function AgentPage() {
 
         const controller = new AbortController();
         abortRef.current = controller;
-        runOwnerRef.current = activeId;
-        setStreamOwnerId(activeId);
+        runOwnerRef.current = targetId;
+        setStreamOwnerId(targetId);
         setRunning(true);
         setStreamText("");
         setActiveTool(undefined);
@@ -255,7 +257,7 @@ export default function AgentPage() {
                 systemPrompt: config.systemPrompt,
                 history,
                 references,
-                conversationId: activeId,
+                conversationId: targetId,
                 onDelta: (delta) => setStreamText(delta),
                 onToolStart: (name) => setActiveTool(name),
                 onThinking: (thinking) => setThinkLog((prev) => {
@@ -279,8 +281,8 @@ export default function AgentPage() {
                 createdAt: new Date().toISOString(),
                 durationMs: Date.now() - startTime,
             };
-            addMessage(activeId, assistantMessage);
             if (result.images.length) addResults(result.images);
+            addMessage(targetId, assistantMessage);
         } catch (error) {
             const aborted = controller.signal.aborted;
             if (!aborted) {
@@ -438,11 +440,25 @@ export default function AgentPage() {
                                     {activeTool ? (activeTool === "generate_image" ? t("agent.toolGenerating") : t("agent.toolEditing")) : t("agent.thinking")}
                                 </span>
                             ) : null}
-                            <Tooltip title={channelReady ? t("agent.model") : t("agent.noChannelHint")}>
-                                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground">
+                            <Tooltip title={channelReady ? `${t("agent.model")}：${modelOptionLabel(config, activeModel)}` : t("agent.noChannelHint")}>
+                                <button
+                                    type="button"
+                                    onClick={() => openConfigDialog(false, "preferences")}
+                                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+                                >
                                     <span className={cn("size-1.5 rounded-full", channelReady ? "bg-emerald-500" : "bg-amber-500")} />
-                                    <span className="max-w-[9rem] truncate">{modelOptionLabel(config, activeModel)}</span>
-                                </span>
+                                    <span className="max-w-[11rem] truncate">{t("agent.chatModelShort")} · {modelOptionLabel(config, activeModel)}</span>
+                                </button>
+                            </Tooltip>
+                            <Tooltip title={imageChannelReady ? `${t("agent.imageModel")}：${modelOptionLabel(config, activeImageModel)}` : t("agent.noImageChannelHint")}>
+                                <button
+                                    type="button"
+                                    onClick={() => openConfigDialog(false, "preferences")}
+                                    className="hidden shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10 sm:inline-flex"
+                                >
+                                    <span className={cn("size-1.5 rounded-full", imageChannelReady ? "bg-emerald-500" : "bg-amber-500")} />
+                                    <span className="max-w-[11rem] truncate">{t("agent.imageModelShort")} · {modelOptionLabel(config, activeImageModel)}</span>
+                                </button>
                             </Tooltip>
                         </div>
                     </header>
@@ -565,7 +581,7 @@ export default function AgentPage() {
                                                         {item.resultIds?.length ? (
                                                             <div className="mt-2 flex flex-wrap gap-2">
                                                                 {item.resultIds.map((id) => {
-                                                                    const result = useAgentStore.getState().results.find((r) => r.id === id);
+                                                                    const result = resultById.get(id);
                                                                     return result ? (
                                                                         <StoredImage
                                                                             key={id}
@@ -743,7 +759,7 @@ export default function AgentPage() {
                         {/* 右：结果 */}
                         <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border">
                             {/* 只有真正调用生图/编辑工具时才算「出图中」；纯文本问答不触发骨架与计时 */}
-                            <AgentResultPanel conversationId={activeId} generating={running && Boolean(activeTool)} />
+                            <AgentResultPanel conversationId={activeId} generating={conversationRunning && Boolean(activeTool)} />
                         </div>
                     </div>
                 </div>

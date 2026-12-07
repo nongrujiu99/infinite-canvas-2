@@ -1,5 +1,7 @@
 import { defaultConfig, resolveModelForCapability, type AiConfig } from "@/stores/use-config-store";
 import i18n from "@/i18n";
+import { supportsTransparentBackground } from "@/lib/image-model-capabilities";
+import { inferMediaScale } from "@/lib/media-size";
 import { ensureImagePreview, resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { resolveMediaUrl } from "@/services/file-storage";
 import { imageMetadata, referenceUrl } from "@/lib/canvas/canvas-node-factory";
@@ -99,13 +101,17 @@ export function getInputSummary(inputs: NodeGenerationInput[]) {
 
 export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasGenerationMode): AiConfig {
     const settings = getNodeGenerationSettings(node, mode);
+    const model = resolveModelForCapability(config, settings.model, mode);
+    const size = settings.size || (mode === "image" ? defaultConfig.size : config.size || defaultConfig.size);
+    const imageScale = mode === "image" ? inferMediaScale(size) : "auto";
+    const background = mode === "image" && !supportsTransparentBackground(model) ? "" : settings.background ?? config.background ?? defaultConfig.background;
     return {
         ...config,
-        model: resolveModelForCapability(config, settings.model, mode),
-        reasoningEffort: settings.reasoningEffort || config.reasoningEffort || defaultConfig.reasoningEffort,
-        quality: settings.quality || (mode === "image" ? defaultConfig.quality : config.quality || defaultConfig.quality),
-        size: settings.size || (mode === "image" ? defaultConfig.size : config.size || defaultConfig.size),
-        background: settings.background ?? config.background ?? defaultConfig.background,
+        model,
+        reasoningEffort: "auto",
+        quality: mode === "image" ? imageScale : settings.quality || config.quality || defaultConfig.quality,
+        size,
+        background,
         videoSeconds: settings.seconds || config.videoSeconds || defaultConfig.videoSeconds,
         vquality: settings.vquality || config.vquality || defaultConfig.vquality,
         videoGenerateAudio: settings.generateAudio || config.videoGenerateAudio || defaultConfig.videoGenerateAudio,
@@ -202,10 +208,9 @@ export function isAudioFile(file: File) {
     return file.type.startsWith("audio/") || /\.(mp3|wav)$/i.test(file.name);
 }
 
-/** 生图实际使用的提示词：优化结果优先，优化区为空时回退到输入框原文。 */
+/** 生图实际使用的提示词。 */
 export function resolveNodePrompt(node: CanvasNodeData | undefined) {
-    const optimized = node?.metadata?.optimizedPrompt?.trim();
-    return optimized || node?.metadata?.composerContent || node?.metadata?.prompt || "";
+    return node?.metadata?.composerContent || node?.metadata?.prompt || "";
 }
 
 export function buildAngleLabel(params: CanvasImageAngleParams) {

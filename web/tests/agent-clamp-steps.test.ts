@@ -16,8 +16,8 @@ const memoryStorage = new Map<string, string>();
 // 用动态 import 避免 ESM 静态提升导致 i18n 在打桩前加载
 const { clampAgentSteps } = await import("../src/services/api/agent");
 
-test("defaults to 8 steps when no value is given", () => {
-    expect(clampAgentSteps()).toBe(8);
+test("defaults to 12 steps when no value is given", () => {
+    expect(clampAgentSteps()).toBe(12);
 });
 
 test("clamps values below the minimum to 1", () => {

@@ -28,8 +28,8 @@ function PaletteStrip({ style }: { style: EcomStyle }) {
     if (!palette) return null;
     return (
         <span className="flex shrink-0 overflow-hidden rounded-lg border border-border">
-            {[palette.main, palette.sub, palette.accent].map((color) => (
-                <span key={color} className="size-3.5" style={{ backgroundColor: color }} />
+            {[palette.main, palette.sub, palette.accent].map((color, index) => (
+                <span key={`${index}-${color}`} className="size-3.5" style={{ backgroundColor: color }} />
             ))}
         </span>
     );
@@ -105,11 +105,12 @@ export function StyleManagerPanel({ config }: StyleManagerPanelProps) {
      * 识别成功即落库：用户的诉求是「传张图就多一个能用的风格」，
      * 停在表单里等一次保存会让「自动保存」落空。落库后仍停留在编辑器，字段可以继续改。
      */
-    const handleImport = (style: EcomStyle) => {
+    const handleImport = (style: EcomStyle, filled: string[]) => {
         addStyle(style);
         setPending(null);
         setEditingId(style.id);
-        message.success(`已保存为新风格「${style.name}」，可继续修改后再次保存`);
+        const summary = filled.length ? `（识别到：${filled.join("、")}）` : "";
+        message.success(`已保存为新风格「${style.name}」${summary}，可继续修改后再次保存`);
     };
 
     const handleReset = () => {
@@ -123,7 +124,11 @@ export function StyleManagerPanel({ config }: StyleManagerPanelProps) {
                 title: t("studio.manage.styleResetTitle", { name: current.name }),
                 content: t("studio.manage.styleResetHint"),
                 okText: t("studio.manage.restore"),
-                onOk: () => resetStyle(current.id),
+                onOk: () => {
+                    resetStyle(current.id);
+                    // 恢复默认后强制重建编辑器，使表单草稿同步回到内置默认值
+                    setEditorKey((prev) => prev + 1);
+                },
             });
             return;
         }
@@ -215,7 +220,14 @@ export function StyleManagerPanel({ config }: StyleManagerPanelProps) {
                             <div className="flex items-center gap-2 text-xs text-muted-foreground">
                                 <span>{current.builtIn ? "内置风格" : "自建风格"}</span>
                                 <span>·</span>
-                                <button type="button" className={cn("rounded-full border px-2 py-0.5", current.enabled ? "border-primary/40 text-primary" : "border-border")} onClick={() => toggleStyle(current.id, !current.enabled)}>
+                                <button
+                                    type="button"
+                                    className={cn("rounded-full border px-2 py-0.5", current.enabled ? "border-primary/40 text-primary" : "border-border")}
+                                    onClick={() => {
+                                        if (pending) setPending({ ...pending, enabled: !pending.enabled });
+                                        else toggleStyle(current.id, !current.enabled);
+                                    }}
+                                >
                                     {current.enabled ? "工作台可选" : "已停用"}
                                 </button>
                             </div>

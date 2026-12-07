@@ -2,7 +2,7 @@ import { nanoid } from "nanoid";
 
 import { requestChatWithTools, requestGeneration, requestEdit, requestImageQuestion, type AiTextMessage, type ChatToolDefinition, type ResponseInputMessage } from "@/services/api/image";
 import { imageToDataUrl, uploadImage } from "@/services/image-storage";
-import { resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
+import { modelOptionLabel, resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
 import { AGENT_DEFAULT_STEPS, AGENT_MAX_STEPS, type AgentResult } from "@/types/agent";
 import type { ReferenceImage } from "@/types/image";
 
@@ -53,7 +53,7 @@ const TOOL_DEFINITIONS: ChatToolDefinition[] = [
                 size: {
                     type: "string",
                     description:
-                        "图片尺寸/宽高比。当用户明确要求比例（如竖版、横版、2:3、3:4、9:16、16:9、1:1）或具体尺寸时，必须填写。格式为「宽x高」或「宽:高」，例如竖版小红书封面填 1080x1620 或 2:3，横版填 16:9。用户没提比例时才可省略。",
+                        "图片尺寸/宽高比。当用户明确要求比例（如竖版、横版、2:3、3:4、9:16、16:9、1:1）或具体尺寸时，必须填写。优先填「宽:高」（如 2:3、16:9），若填像素「宽x高」须为 16 的倍数（如 1024x1536）。用户没提比例时才可省略。",
                 },
                 count: {
                     type: "number",
@@ -74,7 +74,7 @@ const TOOL_DEFINITIONS: ChatToolDefinition[] = [
                 size: {
                     type: "string",
                     description:
-                        "输出图片尺寸/宽高比。当用户明确要求比例或尺寸时填写，格式为「宽x高」或「宽:高」，例如 1080x1620、2:3、9:16。用户没提时省略。",
+                        "输出图片尺寸/宽高比。当用户明确要求比例或尺寸时填写，优先填「宽:高」（如 2:3、9:16），若填像素「宽x高」须为 16 的倍数（如 1024x1536）。用户没提时省略。",
                 },
                 count: {
                     type: "number",
@@ -95,54 +95,98 @@ const TOOL_DEFINITIONS: ChatToolDefinition[] = [
  * 告诉模型：产品是唯一事实源，只能改背景/光影/构图/文字，不得改动产品本身。
  */
 const DEFAULT_AGENT_SYSTEM_PROMPT = [
-    "你是一个图像生成与编辑助手，负责理解用户上传的图片并据此生成或编辑图像。",
+    "你是一个图像生成与编辑助手，负责理解用户上传的图片并据此生成或编辑图像，同时解答用户关于当前工作台配置与操作的问题。",
     "",
     "务必遵守以下规则：",
-    "1. 用户上传的产品图是唯一事实源，整个对话期间都要记住它，不要反复要求用户重新上传。",
-    "2. 编辑（edit_image）时，必须严格保留原产品主体的外观、比例、Logo、按键、纹理与结构，只允许调整背景、光影、构图、留白和文字排版，绝不允许重绘或改动产品本身。",
-    "3. 只有用户明确要求生成全新图片时，才使用 generate_image；基于已有产品图做海报/背景/排版调整时，一律用 edit_image。",
-    "4. 如果用户没有上传图片却要求编辑，先询问用户要处理哪张图。",
-    "5. 用户要求图片比例或尺寸时（如竖版、横版、2:3、3:4、9:16、16:9、1080x1620），必须把比例/尺寸填入工具的 size 参数（格式「宽x高」或「宽:高」），不要只写在文字描述里，否则会生成默认的 1:1 方图。",
-    "6. 调用 generate_image / edit_image 时，prompt 必须是一段完整、具体的画面描述（主体、场景、光线、风格、构图、文字），绝对不能把用户的对话原话直接当成 prompt（例如「做好了么」「换个场景」）。这类简短追问要么先用文字回答，要么结合上一轮结果扩写成完整描述再调用工具。",
-    "7. 同一轮里不要用几乎相同的 prompt 反复调用工具；工具返回失败时最多改写描述再试一次，仍然失败就直接用文字告诉用户原因和下一步建议。",
-    "8. 用户要好几张图时，必须在这一轮里一次做完：不同场景/不同画面 → 在同一轮里并发发起多次工具调用，每个场景一个完整 prompt（并带上 size）；只有「同一画面要多个备选」才填工具的 count。绝对不要一张一张跨多轮做，也不要在一轮结束时只留一句「接下来为您制作第二张，请稍候」——要么本轮做完，要么明确告诉用户哪几张失败了。",
+    "1. 区分提问与作图：当用户只是提问、咨询默认尺寸/画质/模型或渠道、确认方案或闲聊，没有明确要求生成或编辑图片时，直接用文字简洁准确地回答，严禁调用 generate_image 或 edit_image；不要因为对话中附带了历史参考图就擅自生图或切换场景。",
+    "2. 用户上传的产品图是唯一事实源，整个对话期间都要记住它，不要反复要求用户重新上传。",
+    "3. 编辑（edit_image）时，必须严格保留原产品主体的外观、比例、Logo、按键、纹理与结构，只允许调整背景、光影、构图、留白和文字排版，绝不允许重绘或改动产品本身。",
+    "4. 只有用户明确要求生成全新图片时，才使用 generate_image；基于已有产品图做海报/背景/排版调整时，一律用 edit_image。",
+    "5. 如果用户没有上传图片（或历史图片已失效导致无可用参考图）却要求编辑，先询问用户要处理哪张图。",
+    "6. 用户要求图片比例或尺寸时（如竖版、横版、2:3、3:4、9:16、16:9、1024x1536），必须把比例/尺寸填入工具的 size 参数（优先「宽:高」，像素「宽x高」须为 16 的倍数），不要只写在文字描述里，否则会生成默认的 1:1 方图。",
+    "7. 调用 generate_image / edit_image 时，prompt 必须是一段完整、具体的画面描述（主体、场景、光线、风格、构图、文字），绝对不能把用户的对话原话直接当成 prompt（例如「做好了么」「换个场景」）。这类简短追问要么先用文字回答，要么结合上一轮结果扩写成完整描述再调用工具。",
+    "8. 同一轮里不要用几乎相同的 prompt 反复调用工具；工具返回失败时最多改写描述再试一次，仍然失败就直接用文字告诉用户原因和下一步建议。",
+    "9. 用户要好几张图时，必须在这一轮里一次做完：不同场景/不同画面 → 在同一轮里并发发起多次调用，每个场景一个完整 prompt（并带上 size）；只有「同一画面要多个备选」才填工具的 count。绝对不要一张一张跨多轮做，也不要在一轮结束时只留一句「接下来为您制作第二张，请稍候」——要么本轮做完，要么明确告诉用户哪几张失败了。",
 ].join("\n");
 
 /**
- * 组装最终 system prompt：默认约束必须始终保留（它保证「产品是唯一事实源」这条记忆
- * 不因用户填写了自定义 systemPrompt 而被替换掉）。用户自定义内容作为补充叠加在默认约束之后，
- * 两者合并而非二选一。
+ * 组装最终 system prompt：默认约束必须始终保留，同时注入当前真实的工作台模型、渠道、
+ * 默认尺寸与画质，避免用户询问「默认尺寸/使用的什么渠道」时模型猜测或乱调生图工具。
  */
-function buildSystemPrompt(userPrompt?: string): string {
+export function buildAgentSystemPrompt(config: AiConfig, userPrompt?: string): string {
+    const chatModel = modelOptionLabel(config, config.model || config.textModel) || "未配置";
+    const imageModel = modelOptionLabel(config, config.imageModel) || "未配置";
+    const defaultSize = config.size?.trim() || "auto";
+    const defaultQuality = config.quality?.trim() || "默认";
+    const runtimeContext = [
+        "当前工作台配置（用户询问渠道、模型、默认尺寸或画质时，请按以下真实信息直接回答，不要编造）：",
+        `- 对话模型与渠道：${chatModel}`,
+        `- 生图/编辑模型与渠道：${imageModel}`,
+        `- 默认出图尺寸：${defaultSize}`,
+        `- 默认画质：${defaultQuality}`,
+        "- 如需单次按指定比例或尺寸出图，可在调用工具时填写 size 参数；修改全局默认尺寸、画质或切换渠道/模型需由用户在「配置」中调整。",
+    ].join("\n");
     const custom = userPrompt?.trim();
-    return custom ? `${DEFAULT_AGENT_SYSTEM_PROMPT}\n\n以下是用户的额外要求：\n${custom}` : DEFAULT_AGENT_SYSTEM_PROMPT;
+    return custom
+        ? `${DEFAULT_AGENT_SYSTEM_PROMPT}\n\n${runtimeContext}\n\n以下是用户的额外要求：\n${custom}`
+        : `${DEFAULT_AGENT_SYSTEM_PROMPT}\n\n${runtimeContext}`;
 }
 
-async function toChatMessages(options: AgentRunOptions): Promise<ResponseInputMessage[]> {
+/**
+ * 预先过滤并解析可读的参考图，返回已转成 base64 dataURL 的副本。
+ * 历史会话里的旧附件一旦因缓存失效读不到，这里直接跳过，避免拖累本轮新上传的图一起报错。
+ */
+export async function resolveUsableReferences(
+    references: ReferenceImage[] | undefined,
+    options?: {
+        signal?: AbortSignal;
+        onLog?: (entry: AgentLogEntry) => void;
+        loader?: (image: ReferenceImage, options?: { signal?: AbortSignal }) => Promise<string>;
+    },
+): Promise<ReferenceImage[]> {
+    if (!references?.length) return [];
+    const load = options?.loader || imageToDataUrl;
+    const usable: ReferenceImage[] = [];
+    for (const image of references) {
+        try {
+            const dataUrl = await load(image, { signal: options?.signal });
+            // 抹掉 storageKey 让下游生图/编辑直接复用已解析的 dataUrl，避免重复读库或再次触发失效报错
+            if (dataUrl) usable.push({ ...image, storageKey: undefined, dataUrl, url: dataUrl });
+        } catch (error) {
+            if (options?.signal?.aborted) throw error;
+            options?.onLog?.({ id: nanoid(), kind: "thinking", text: `跳过一张无法读取的参考图（${image.name || "未命名"}）`, at: new Date().toISOString() });
+        }
+    }
+    return usable;
+}
+
+/**
+ * 组装对话消息列表：参考图合并进最后一条 user 消息且置于用户文本之前，
+ * 确保模型最后的注意力落在用户最新提问上，而不是被「以下是参考图」覆盖意图。
+ */
+export function buildAgentChatMessages(
+    options: Pick<AgentRunOptions, "config" | "systemPrompt" | "history">,
+    usableReferences: ReferenceImage[],
+): ResponseInputMessage[] {
     const messages: ResponseInputMessage[] = [];
-    const systemPrompt = buildSystemPrompt(options.systemPrompt);
+    const systemPrompt = buildAgentSystemPrompt(options.config, options.systemPrompt);
     if (systemPrompt) messages.push({ role: "system", content: systemPrompt });
     for (const item of options.history) messages.push({ role: item.role, content: item.content });
-    if (options.references?.length) {
-        const loaded: Array<{ type: "image_url"; image_url: { url: string } }> = [];
-        for (const image of options.references) {
-            try {
-                // dataUrl 可能是 blob: 本地对象 URL，需先转成 base64 dataURL 才能真正传给模型
-                const dataUrl = await imageToDataUrl(image, { signal: options.signal });
-                if (dataUrl) loaded.push({ type: "image_url", image_url: { url: dataUrl } });
-            } catch (error) {
-                // 取消（点停止）时按中断处理；其余情况（如原图已从本地删除）只跳过这一张，
-                // 不让单张失效图片把整轮对话打断、弹红色错误。
-                if (options.signal?.aborted) throw error;
-                options.onLog?.({ id: nanoid(), kind: "thinking", text: `跳过一张无法读取的参考图（${image.name || "未命名"}）`, at: new Date().toISOString() });
-            }
-        }
-        if (loaded.length) {
+    if (usableReferences.length) {
+        const imageParts = usableReferences.map((image) => ({ type: "image_url" as const, image_url: { url: image.dataUrl } }));
+        const last = messages[messages.length - 1];
+        if (last && "role" in last && last.role === "user" && typeof last.content === "string") {
+            last.content = [
+                { type: "text", text: `（以下为当前会话的参考图，共 ${imageParts.length} 张，仅供需要看图或编辑时参考）` },
+                ...imageParts,
+                { type: "text", text: last.content },
+            ];
+        } else {
             messages.push({
                 role: "user",
                 content: [
-                    { type: "text", text: `以下是我的参考图片（共 ${loaded.length} 张），请直接观察图片内容：` },
-                    ...loaded,
+                    { type: "text", text: `（以下为当前会话的参考图，共 ${imageParts.length} 张，仅供需要看图或编辑时参考）` },
+                    ...imageParts,
                 ],
             });
         }
@@ -199,8 +243,16 @@ function resolveToolCount(args: Record<string, unknown>, config: AiConfig) {
     return requested || fallback;
 }
 
+/** 校验生图模型及对应渠道是否已配置完整，未配时直接给出明确中文原因。 */
+function ensureImageModelReady(config: AiConfig) {
+    if (!isAgentModelReady(config, config.imageModel)) {
+        throw new Error("生图模型未配置或对应渠道缺少接口地址/API Key，请先在「配置 → 偏好设置」中选择可用的生图模型");
+    }
+}
+
 /** 执行生图工具，返回给模型回填的描述文本，并把图片存为 AgentResult。 */
 async function runGenerateImage(config: AiConfig, args: Record<string, unknown>, references: ReferenceImage[] | undefined, images: AgentResult[], conversationId?: string, signal?: AbortSignal): Promise<string> {
+    ensureImageModelReady(config);
     const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
     // 空 prompt 直接失败给模型看，别拿一个空白请求去打生图接口（必然换回一句「没有返回图片」）。
     if (!prompt) throw new Error("工具参数 prompt 为空，必须提供一段完整的画面描述");
@@ -233,9 +285,11 @@ async function runGenerateImage(config: AiConfig, args: Record<string, unknown>,
 
 /** 执行编辑工具。 */
 async function runEditImage(config: AiConfig, args: Record<string, unknown>, references: ReferenceImage[] | undefined, images: AgentResult[], conversationId?: string, signal?: AbortSignal): Promise<string> {
+    ensureImageModelReady(config);
     const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
     if (!prompt) throw new Error("工具参数 prompt 为空，必须说明要改什么（如「换成木质桌面、暖光」）");
     const refs = references?.length ? references : [];
+    if (!refs.length) throw new Error("当前会话没有可用的参考图片（历史图片可能已被清理或失效），请让用户重新上传参考图后再编辑");
     // 同样透传模型指定的尺寸，避免编辑输出被偏好默认方图覆盖。
     const size = typeof args.size === "string" && args.size.trim() ? args.size.trim() : config.size;
     const count = resolveToolCount(args, config);
@@ -302,7 +356,9 @@ const CONTINUE_NUDGE = "不要只说明计划：立刻调用工具把剩下的�
  */
 export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnResult> {
     const maxSteps = clampAgentSteps(options.maxSteps);
-    const messages = await toChatMessages(options);
+    // 统一在本轮入口解析一次有效参考图：聊天与生图/编辑工具共用这份已过滤列表，避免历史失效图拖垮整轮生图。
+    const usableReferences = await resolveUsableReferences(options.references, { signal: options.signal, onLog: options.onLog });
+    const messages = buildAgentChatMessages(options, usableReferences);
     const images: AgentResult[] = [];
     let finalContent = "";
     let toolSteps = 0;
@@ -318,8 +374,12 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
     // 不经过 chat 接口，因此不会触发「带 tools + 带图」的兼容问题。
     const tools = TOOL_DEFINITIONS;
 
+    // buildAgentChatMessages 已将自定义 systemPrompt 合并进唯一的 system 消息，
+    // 传给底层对话接口时置空 config.systemPrompt，防止 OpenAI 拆出两条 system 或 Gemini 重复拼接。
+    const chatConfig: AiConfig = { ...options.config, systemPrompt: "" };
+
     for (let step = 0; step < maxSteps; step += 1) {
-        const result = await requestChatWithTools(options.config, messages, tools, (text) => options.onDelta?.(text), {
+        const result = await requestChatWithTools(chatConfig, messages, tools, (text) => options.onDelta?.(text), {
             signal: options.signal,
             onThinking: (text) => options.onThinking?.(text),
         });
@@ -370,8 +430,8 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
                 options.onToolStart?.(name as AgentToolName);
                 try {
                     response = name === "generate_image"
-                        ? await runGenerateImage(options.config, args, options.references, images, options.conversationId, options.signal)
-                        : await runEditImage(options.config, args, options.references, images, options.conversationId, options.signal);
+                        ? await runGenerateImage(options.config, args, usableReferences, images, options.conversationId, options.signal)
+                        : await runEditImage(options.config, args, usableReferences, images, options.conversationId, options.signal);
                     toolSteps += 1;
                 } catch (error) {
                     // 用户点「停止」时不要把中断伪装成工具失败一股脑回填给模型。

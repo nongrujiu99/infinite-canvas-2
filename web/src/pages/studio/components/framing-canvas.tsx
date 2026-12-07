@@ -31,33 +31,39 @@ function round1(value: number) {
 export function FramingCanvas({ ratio, image, box, auto, onChange }: { ratio: string; image?: ReferenceImage; box: EcomSubjectBox; auto: boolean; onChange: (box: EcomSubjectBox) => void }) {
     const { t } = useTranslation();
     const frameRef = useRef<HTMLDivElement>(null);
-    const [natural, setNatural] = useState({ width: 1, height: 1 });
-    const [trim, setTrim] = useState<TrimRect | null>(null);
+    // 记录 natural 和 trim 对应的 src：换图瞬间两者可能一先一后就绪，未对齐前不触发兜底写回
+    const [natural, setNatural] = useState<{ src: string; width: number; height: number }>({ src: "", width: 1, height: 1 });
+    const [trimState, setTrimState] = useState<{ src: string; rect: TrimRect | null }>({ src: "", rect: null });
     const [dragging, setDragging] = useState<"move" | "resize" | null>(null);
 
     // 起点快照放 ref：拖动过程中组件会因为 store 更新不断重渲染，state 会被重置
     const gesture = useRef<{ mode: "move" | "resize"; startX: number; startY: number; box: EcomSubjectBox; rect: DOMRect } | null>(null);
 
+    const imageSrc = image?.dataUrl ?? "";
+    const imageReady = !imageSrc || (natural.src === imageSrc && trimState.src === imageSrc);
+    const activeNatural = natural.src === imageSrc ? natural : { width: 1, height: 1 };
+    const trim = trimState.src === imageSrc ? trimState.rect : null;
     const frameAspect = useMemo(() => parseAspectRatio(ratio), [ratio]);
     /** 产品本体的宽高比。白边不计入，否则框和成片里的实际占位对不上。 */
-    const productAspect = useMemo(() => trimAspect(trim, natural.width, natural.height), [natural, trim]);
+    const productAspect = useMemo(() => trimAspect(trim, activeNatural.width, activeNatural.height), [activeNatural.height, activeNatural.width, trim]);
     const crop = trim ?? FULL_TRIM;
 
     // 换产品图后重量一次内容边界；同一次会话里同一张图只算一次
     useEffect(() => {
-        if (!image?.dataUrl) {
-            setTrim(null);
+        if (!imageSrc) {
+            setNatural({ src: "", width: 1, height: 1 });
+            setTrimState({ src: "", rect: null });
             return;
         }
         let alive = true;
-        setTrim(null);
-        void trimImageContent(image.dataUrl).then((rect) => {
-            if (alive) setTrim(rect);
+        setTrimState({ src: "", rect: null });
+        void trimImageContent(imageSrc).then((rect) => {
+            if (alive) setTrimState({ src: imageSrc, rect });
         });
         return () => {
             alive = false;
         };
-    }, [image?.dataUrl]);
+    }, [imageSrc]);
 
     /** 框高占画面高度的百分比。由宽度和两个比例直接推出，不需要测量 DOM。 */
     const boxHeight = useCallback((width: number) => Math.min(100, (width * frameAspect) / productAspect), [frameAspect, productAspect]);
@@ -128,7 +134,7 @@ export function FramingCanvas({ ratio, image, box, auto, onChange }: { ratio: st
      */
     const lastFix = useRef("");
     useEffect(() => {
-        if (auto) {
+        if (auto || !imageReady) {
             lastFix.current = "";
             return;
         }
@@ -141,7 +147,7 @@ export function FramingCanvas({ ratio, image, box, auto, onChange }: { ratio: st
         if (lastFix.current === key) return;
         lastFix.current = key;
         onChange(view);
-    }, [auto, box, onChange, view]);
+    }, [auto, box, imageReady, onChange, view]);
 
     return (
         <div>
@@ -172,7 +178,9 @@ export function FramingCanvas({ ratio, image, box, auto, onChange }: { ratio: st
                                 src={image.dataUrl}
                                 alt=""
                                 draggable={false}
-                                onLoad={(event) => setNatural({ width: event.currentTarget.naturalWidth || 1, height: event.currentTarget.naturalHeight || 1 })}
+                                onLoad={(event) =>
+                                    setNatural({ src: image.dataUrl, width: event.currentTarget.naturalWidth || 1, height: event.currentTarget.naturalHeight || 1 })
+                                }
                                 style={{
                                     left: `${(-100 * crop.left) / crop.width}%`,
                                     top: `${(-100 * crop.top) / crop.height}%`,

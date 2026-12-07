@@ -8,11 +8,9 @@ import type { ReferenceImage } from "@/types/image";
 import { requestImageQuestion, type AiTextMessage } from "./image";
 
 /**
- * 自由生图的「优化提示词」。
+ * 「优化提示词」（自由生图与画布共用）。
  *
- * 与画布的 `optimizeCanvasPrompt` 不是同一条路：那个按电商配方与平台版式补参数、
- * 固定输出英文；自由生图的承诺是「用户写什么就发什么，不经过视觉配方」，
- * 所以这里只做两件事——把没交代清楚的画面信息补全，以及保持用户自己的语言。
+ * 只做两件事：把没交代清楚的画面信息补全，以及保持用户自己的语言，不套电商配方或平台版式。
  * 另外不能改变「图片N」编号，否则提示词与提交的参考图顺序就对不上了。
  *
  * 一次优化就是一次文本 / 视觉补全，卡在 45 秒内；超时或失败都由调用方保留原文。
@@ -23,10 +21,12 @@ export type StudioPromptOptimizeInput = {
     prompt: string;
     /** 本次会随请求提交的参考图，顺序决定「图片N」的指向。 */
     references?: ReferenceImage[];
+    /** 自定义系统提示词；缺省使用通用生图提示词补全规则。 */
+    systemPrompt?: string;
     signal?: AbortSignal;
 };
 
-const SYSTEM_PROMPT = [
+export const STUDIO_OPTIMIZE_SYSTEM_PROMPT = [
     "你是图像提示词优化助手。用户会给一句粗略的画面描述，或一句「这张图要怎么改」的要求。",
     "你的任务：把它补成一段可以直接发给图像模型的完整提示词。",
     "",
@@ -77,7 +77,7 @@ export async function optimizeStudioPrompt(config: AiConfig, input: StudioPrompt
 
     // 读不出来的参考图直接剔除；剩下的顺序不变，编号仍然对得上提交顺序
     const references = input.references ?? [];
-    const images = (await Promise.all(references.map(async (image) => ({ image, dataUrl: await imageToDataUrl(image) })))).filter((item) => item.dataUrl).slice(0, 4);
+    const images = (await Promise.all(references.map(async (image) => ({ image, dataUrl: await imageToDataUrl(image).catch(() => "") })))).filter((item) => item.dataUrl).slice(0, 4);
 
     const labels = images.map((_, index) => imageReferenceLabel(index)).join("、");
     const body = images.length
@@ -85,11 +85,12 @@ export async function optimizeStudioPrompt(config: AiConfig, input: StudioPrompt
         : prompt;
 
     const messages: AiTextMessage[] = [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: input.systemPrompt || STUDIO_OPTIMIZE_SYSTEM_PROMPT },
         { role: "user", content: [{ type: "text", text: body }, ...images.map((item) => ({ type: "image_url" as const, image_url: { url: item.dataUrl } }))] },
     ];
 
-    const requestConfig: AiConfig = { ...config, model: resolveModelForCapability(config, undefined, "text") };
+    // 清空全局 systemPrompt，避免请求层再插/拼一条系统指令干扰优化结果（与 reverseStudioPrompt 一致）
+    const requestConfig: AiConfig = { ...config, model: resolveModelForCapability(config, undefined, "text"), systemPrompt: "" };
     const { signal, cleanup } = withTimeout(input.signal, OPTIMIZE_TIMEOUT_MS);
     let raw = "";
     try {

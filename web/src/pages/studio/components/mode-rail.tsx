@@ -22,6 +22,7 @@ const ENTRY_ICON: Record<StudioEntry, LucideIcon> = {
 export function ModeRail({
     entry,
     onSelect,
+    runningEntries,
     channelReady,
     modelName,
     subtitle,
@@ -29,6 +30,7 @@ export function ModeRail({
 }: {
     entry: StudioEntry;
     onSelect: (entry: StudioEntry) => void;
+    runningEntries?: Partial<Record<StudioEntry, boolean>>;
     channelReady: boolean;
     modelName: string;
     subtitle: string;
@@ -63,7 +65,8 @@ export function ModeRail({
                             )}
                         >
                             <Icon className="size-3.5 shrink-0" strokeWidth={1.8} />
-                            <span className="truncate">{t(STUDIO_ENTRY_LABEL_KEY[item])}</span>
+                            <span className="min-w-0 flex-1 truncate">{t(STUDIO_ENTRY_LABEL_KEY[item])}</span>
+                            {runningEntries?.[item] ? <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" /> : null}
                         </button>
                     );
                 })}
@@ -87,7 +90,17 @@ export function ModeRail({
  * 竖栏在 1024px 下会把结果墙压到 300px 出头，所以这一档退回标题下方一条分段：
  * 不追求省空间，只保证两个入口还在、且与竖栏共用同一份顺序与文案。
  */
-export function ModeSegment({ entry, onSelect, className }: { entry: StudioEntry; onSelect: (entry: StudioEntry) => void; className?: string }) {
+export function ModeSegment({
+    entry,
+    onSelect,
+    runningEntries,
+    className,
+}: {
+    entry: StudioEntry;
+    onSelect: (entry: StudioEntry) => void;
+    runningEntries?: Partial<Record<StudioEntry, boolean>>;
+    className?: string;
+}) {
     const { t } = useTranslation();
 
     return (
@@ -108,6 +121,7 @@ export function ModeSegment({ entry, onSelect, className }: { entry: StudioEntry
                     >
                         <Icon className="size-3.5 shrink-0" strokeWidth={1.8} />
                         {t(STUDIO_ENTRY_LABEL_KEY[item])}
+                        {runningEntries?.[item] ? <span className={cn("size-1.5 shrink-0 animate-pulse rounded-full", active ? "bg-primary-foreground" : "bg-primary")} /> : null}
                     </button>
                 );
             })}

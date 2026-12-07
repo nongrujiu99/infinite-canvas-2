@@ -1,6 +1,6 @@
 import { Spin } from "antd";
 import { ImagePlus, RefreshCw, Sparkles } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { EcomStyle } from "@/constant/ecom/styles";
 import { blobToDataUrl, createImageThumbnail } from "@/lib/image-thumbnail";
@@ -27,14 +27,16 @@ type Phase = "idle" | "recognizing" | "failed";
 export type StyleImportProps = {
     config: AiConfig;
     /** 识别成功后的落库动作由风格管理决定，这里只负责「图 → 一套风格字段」。 */
-    onApply: (style: EcomStyle) => void;
+    onApply: (style: EcomStyle, filled: string[]) => void;
 };
 
 export function StyleImport({ config, onApply }: StyleImportProps) {
     const inputRef = useRef<HTMLInputElement>(null);
+    const abortRef = useRef<AbortController | null>(null);
     const [phase, setPhase] = useState<Phase>("idle");
     const [error, setError] = useState<string>();
-    const [review, setReview] = useState<{ cover: string; filled: string[] }>();
+
+    useEffect(() => () => abortRef.current?.abort(), []);
 
     const styles = useAllEcomStyles();
     const visionModelId = useEcomStudioStore((state) => state.visionModel);
@@ -45,11 +47,18 @@ export function StyleImport({ config, onApply }: StyleImportProps) {
 
     const run = useCallback(
         async (file: File) => {
+            abortRef.current?.abort();
+            const controller = new AbortController();
+            abortRef.current = controller;
             setPhase("recognizing");
             setError(undefined);
             try {
                 const dataUrl = await blobToDataUrl(file);
-                const [digest, cover] = await Promise.all([analyzeStyle(visionConfig, { id: `style-${Date.now()}`, name: file.name, type: file.type, dataUrl }), toCoverDataUrl(file)]);
+                const [digest, cover] = await Promise.all([
+                    analyzeStyle(visionConfig, { id: `style-${Date.now()}`, name: file.name, type: file.type, dataUrl }, { signal: controller.signal }),
+                    toCoverDataUrl(file),
+                ]);
+                if (controller.signal.aborted) return;
                 if (!digest) {
                     setPhase("failed");
                     setError("没能从这张图里读出可用的风格。换一张产品占比更小、环境更完整的图再试。");
@@ -75,12 +84,15 @@ export function StyleImport({ config, onApply }: StyleImportProps) {
                     avoid: digest.avoid?.length ? digest.avoid : undefined,
                     cover,
                 });
-                setReview({ cover, filled: LABELS.filter((item) => item.test(style)).map((item) => item.label) });
+                const filled = LABELS.filter((item) => item.test(style)).map((item) => item.label);
                 setPhase("idle");
-                onApply(style);
+                onApply(style, filled);
             } catch (caught) {
+                if (controller.signal.aborted) return;
                 setPhase("failed");
                 setError(caught instanceof Error ? caught.message : "识别失败，稍后再试");
+            } finally {
+                if (abortRef.current === controller) abortRef.current = null;
             }
         },
         [onApply, styles, visionConfig],
@@ -138,10 +150,9 @@ export function StyleImport({ config, onApply }: StyleImportProps) {
                     )}
                 >
                     {phase === "recognizing" ? <Spin size="small" /> : <ImagePlus className="size-4 shrink-0 text-muted-foreground" />}
-                    <span className="truncate text-foreground">{phase === "recognizing" ? "正在识别这张图…" : review ? "换一张重新识别" : "选择一张风格参考图"}</span>
-                    {phase === "recognizing" || review ? null : <span className="shrink-0 text-xs text-muted-foreground">· 产品占比越小越准</span>}
+                    <span className="truncate text-foreground">{phase === "recognizing" ? "正在识别这张图…" : "选择一张风格参考图"}</span>
+                    {phase === "recognizing" ? null : <span className="shrink-0 text-xs text-muted-foreground">· 产品占比越小越准</span>}
                 </button>
-                {review ? <img src={review.cover} alt="风格参考图" className="size-12 shrink-0 rounded-lg border border-border object-cover"  loading="lazy" decoding="async"/> : null}
             </div>
 
             {phase === "failed" && error ? (
@@ -161,8 +172,6 @@ export function StyleImport({ config, onApply }: StyleImportProps) {
                     </button>
                 </div>
             ) : null}
-
-            {review ? <p className="mt-2 text-xs leading-4 text-muted-foreground">已保存为新风格，识别到：{review.filled.join("、") || "场景与光线"}。下面的字段可以直接改，改完再点保存。</p> : null}
         </section>
     );
 }

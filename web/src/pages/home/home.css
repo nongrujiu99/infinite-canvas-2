@@ -1,22 +1,8 @@
-/* Hallmark · shape: Live Canvas · genre: precision-studio (DESIGN.md「The Precision Studio」) · theme: brand, 不发牌
- * axes: light-gray/neutral-grotesk/cool · posture: Stage · 深浅两套 · hero: 一块能拖动的迷你画布
- * signature: 首屏画布可拖、连线跟着走，节点样式取自 lib/canvas-theme.ts 的真实取值
- * 字号四档 44 / 28 / 14 / 12，只在 .ic-home 内生效（DESIGN.md「Landing Page Scale」）
- * v2.2.0 章节加 01–03 序号，三节换三种骨架，首屏画布补上工作区外壳（顶栏 + 缩略图）
- * v2.3.0 层次三件事：章节标题 22→28 撑起一整节；首屏底部加 01–03 索引带收住重心；
- *        截图带整块铺台面色、七种节点改摆成节点卡、参数退成设置行——三种材质而不是三张表
- * v2.4.0 首屏不再是纯色：把画布自己的 20px 点阵铺到 hero 上（比画布里淡一档），
- *        演示画布于是浮在无限画布上而不是贴在一块黑板上；同时给首屏高度封顶 1040，
- *        2K/4K 上内容不再被摊成上下各空 360 的一片空地
- * v2.5.0 全页收敛到一套两列骨骼（5 : 7 + 一档间距）：章节头、结尾 CTA、页脚都用它，
- *        说明文字从第二列起笔而不是贴右边缘——原来标题和说明之间空 700px，读成两段
- *        不相干的话；首屏左列同时被拉到与画布同高，注解贴住列底，两栏共用一条地平线
- * v2.5.1 首屏点阵压到比画布内的点更淡一档（暗色 17% → 8%）。原来是背景比内容还重：
- *        首屏点合成约 61 级、画布内的点只有 52 级，主次颠倒
- * v2.6.0 分段头收成一个组件（等宽标记 + 发丝 → 标题 → 46% 说明），五个头共用一条基线；
- *        分区节奏改上窄下宽 37/86，标记贴着分区线挂，内容块之间从 203 收到 123；
- *        01 节的三步不再带编号，去掉与章节标记重复的第二层数字 */
-/* Hallmark · shape: Live Canvas · genre: precision-studio · theme: brand · posture: Stage · 深浅两套 · contrast: pass */
+/* Hallmark · shape: Live Workspace Stage · genre: precision-studio (DESIGN.md「The Precision Studio」)
+ * 深浅两套 · 遵循四档字号 44 / 28 / 14 / 12 · 5:7 两列骨骼 · 1px 细线与台面色差 · 唯一选择蓝
+ * v3.0.0 升级为全站四工作台总览：首屏右侧支持「无限画布 / 图像工作台 / 对话工作台」实时切换体验；
+ *        新增 01 四工作台矩阵卡片；合并画布链路与七种节点为 02；同步最新生图/文本参数与多渠道行（03）；
+ *        本地优先声明补齐 04 标记并与页脚补全对话工作台入口 */
 
 .ic-home {
     height: 100%;
@@ -29,39 +15,30 @@
     --home-container: 1280px;
     --home-gutter: 20px;
     --home-rule: var(--border);
-    /* 首屏点阵。从前景色淡化出来，不写死颜色：背景要有材质，但读不到「点」 */
     --home-grid: color-mix(in srgb, var(--foreground) 10%, transparent);
 
-    /* 落地页四档：44 / 28 / 14 / 12。应用界面仍是 22 / 14 / 12——
-       22 与 14 只差 1.57 倍，章节标题撑不起一节，所以落地页多给一档 28。 */
+    /* 落地页四档：44 / 28 / 14 / 12 */
     --home-display: clamp(2.25rem, 3.2vw, 2.75rem);
     --home-title: clamp(1.5rem, 2vw, 1.75rem);
-    --home-page: 1.375rem;
     --home-body: 0.875rem;
     --home-label: 0.75rem;
 
-    /* 全页只有一套两列骨骼：5 : 7，间距一档。首屏的「文案 | 画布」就是它，
-       下面每个章节头、结尾 CTA、页脚都复用它——整页因此只有两条竖轴
-       （内容左沿 与 第二列起点），说明文字永远从第二列起笔，不再贴右边缘飘 */
+    /* 全页统一一套两列骨骼：5 : 7 */
     --home-split: minmax(0, 5fr) minmax(0, 7fr);
     --home-split-gap: clamp(32px, 3.4vw, 52px);
 
-    /* 两档节奏：上窄下宽。分区线往上 37 就是章节标记（数字 + 一小截发丝），
-       标记贴着线挂，读者一眼知道这一节从哪开始；下面 86 才是节与节之间的呼吸。
-       原来上下各 101，标记悬在半空，两节内容之间空出 203——矮的那几节（结尾 70、
-       隐私 151）被自己的间距压成了孤岛 */
+    /* 上窄下宽分区节奏 */
     --home-band-top: clamp(28px, 2.6vw, 40px);
     --home-band-bottom: clamp(56px, 6vw, 88px);
     --home-gap-head: clamp(28px, 3vw, 44px);
 
-    /* 序号、页码、步骤号只用这一种等宽字：同一组数字在索引带、章节头、三步里
-       换了三种长相，是这一页最扎眼的不统一。中文会自动回落到正文字族，不影响 */
     --home-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
 
-    /* 迷你画布：取值与 lib/canvas-theme.ts 的 light 完全一致，深浅切换只换这一组 */
+    /* 舞台：与 lib/canvas-theme.ts 的 light 一致 */
     --demo-bg: #e9e9e9;
     --demo-dot: rgba(0, 0, 0, 0.12);
     --demo-panel: #f4f4f4;
+    --demo-elevated: #f7f7f7;
     --demo-stroke: #cfcfcf;
     --demo-text: #1e1e1e;
     --demo-muted: #5c5c5c;
@@ -70,18 +47,15 @@
 }
 
 .dark .ic-home {
-    /* 与 lib/canvas-theme.ts 的 dark 一致 */
     --demo-bg: #1d1d1d;
     --demo-dot: rgba(255, 255, 255, 0.1);
     --demo-panel: #323232;
+    --demo-elevated: #3c3c3c;
     --demo-stroke: #444444;
     --demo-text: #d8d8d8;
     --demo-muted: #a0a0a0;
     --demo-active: #2680eb;
     --demo-flow: #2680eb;
-    /* 同一个 alpha 在亮底上是格子纸，在暗底上就没了——暗底要单独给一档。
-       但这一档必须比画布内的点（rgba(255,255,255,.1) ≈ 合成后 52 级）更淡：
-       首屏是背景，画布是内容，背景比内容还重就是反的。8% 合成后约 44 级 */
     --home-grid: color-mix(in srgb, var(--foreground) 8%, transparent);
 }
 
@@ -117,13 +91,13 @@
 .ic-home h1 {
     font-size: var(--home-display);
     line-height: 1.16;
-    max-width: 18ch;
+    max-width: 14em;
 }
 
 .ic-home h2 {
     font-size: var(--home-title);
     line-height: 1.22;
-    max-width: 14em;
+    max-width: 15em;
 }
 
 .ic-home h3 {
@@ -136,33 +110,21 @@
     font-size: var(--home-body);
     line-height: 1.7;
     color: var(--muted-foreground);
-    max-width: 42ch;
+    max-width: 44ch;
     text-wrap: pretty;
-}
-
-.ic-home .label {
-    font-size: var(--home-label);
-    line-height: 1.5;
-    color: var(--muted-foreground);
 }
 
 /* ---------- hero ---------- */
 
-/* 首屏两段：主体在剩余高度里居中，索引带压在底边。
-   没有这条带子，900 高的屏上画布下面会空出近 200px，整块内容发飘。
-   高度封顶 1040：1080p 以下照旧满屏，2K/4K 上内容还是那么大，
-   再不封顶首屏就要被拉成上下各空 360 的一片空地 */
 .ic-home .hero {
     position: relative;
     display: grid;
     grid-template-rows: minmax(0, 1fr) auto;
-    min-height: min(calc(100dvh - 48px), 1040px);
+    min-height: min(calc(100dvh - 48px), 980px);
+    border-bottom: 1px solid var(--home-rule);
 }
 
-/* 首屏本身就是一块画布：点阵从迷你画布里放出来铺满整屏，密度和画布里一致（20px）。
-   产品卖的就是无限画布，纯色底会让演示图看着像贴上去的一张图；铺了网格，
-   演示画布才是浮在无限画布上的一个视口。点要淡到字跟前看不见、退开才有一层。
-   只铺首屏——往下滚就回到文档，一格一格的区分靠这个材质切换 */
+/* 只有首屏铺 20px 点阵，且比画布内点阵淡一档 */
 .ic-home .hero::before {
     content: "";
     position: absolute;
@@ -174,7 +136,6 @@
     z-index: 0;
 }
 
-/* 伪元素是定位元素，会盖住普通流内容，所以两段内容各自抬一层 */
 .ic-home .hero > * {
     position: relative;
     z-index: 1;
@@ -182,18 +143,18 @@
 
 .ic-home .hero .stage-grid {
     align-self: center;
-    padding-block: clamp(40px, 5vw, 72px);
+    padding-block: clamp(36px, 4.5vw, 68px);
 }
 
-/* 首屏底部的索引：三个章节的入口。12 号的序号 + 14 号的标题，
-   静止时全是灰的，指上去才亮——它是导航，不该和正文抢 */
+/* 首屏底部四格索引带 */
 .ic-home .index {
     border-top: 1px solid var(--home-rule);
+    background: color-mix(in srgb, var(--background) 88%, var(--card));
 }
 
 .ic-home .index ol {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     list-style: none;
 }
 
@@ -205,14 +166,14 @@
     display: flex;
     align-items: baseline;
     gap: 12px;
-    padding: 16px 20px 16px 0;
+    padding: 15px 16px 15px 0;
     color: var(--muted-foreground);
     text-decoration: none;
     transition: color 150ms cubic-bezier(0.28, 0.11, 0.24, 1);
 }
 
 .ic-home .index li + li a {
-    padding-left: 20px;
+    padding-left: 18px;
 }
 
 .ic-home .index a:hover,
@@ -242,12 +203,9 @@
     display: grid;
     grid-template-columns: var(--home-split);
     gap: var(--home-split-gap);
-    /* 两列拉到同高：左列的注解因此能贴到画布底边，两栏共用一条地平线。
-       居中会让 238 高的文案悬在 518 高的画布旁边，上下各漏一段空 */
     align-items: stretch;
 }
 
-/* 左列分两段：标题组在剩余高度里居中，注解贴住列底（= 画布底 + 图注底） */
 .ic-home .stage-copy {
     display: grid;
     grid-template-rows: minmax(0, 1fr) auto;
@@ -262,17 +220,16 @@
     min-width: 0;
 }
 
-/* 标题、说明、按钮、注解四层用四种间距，靠疏密分层，不靠再加字号 */
 .ic-home .stage-copy .lead {
-    margin-top: 24px;
-    max-width: 34ch;
+    margin-top: 20px;
+    max-width: 38ch;
 }
 
 .ic-home .stage-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-top: 32px;
+    margin-top: 28px;
 }
 
 .ic-home .stage-notes {
@@ -292,7 +249,7 @@
     margin-right: 10px;
 }
 
-/* ---------- the live canvas ---------- */
+/* ---------- interactive workspace stage ---------- */
 
 .ic-home .demo {
     display: flex;
@@ -308,35 +265,121 @@
     overflow: hidden;
 }
 
-/* 一条真实画布会有的顶栏：画布名、节点数、缩放 */
+/* PS 风格 34px 实心灰条顶栏：左侧三工作台页签，右侧状态与直达入口 */
 .ic-home .demo-bar {
     display: flex;
-    align-items: center;
+    align-items: stretch;
     justify-content: space-between;
-    gap: 12px;
-    height: 32px;
-    padding-inline: 10px;
+    gap: 8px;
+    height: 34px;
+    padding-right: 8px;
     border-bottom: 1px solid var(--demo-stroke);
     background: var(--demo-panel);
     font-size: var(--home-label);
     color: var(--demo-muted);
 }
 
-.ic-home .demo-bar-name {
+.ic-home .demo-tabs {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+}
+
+.ic-home .demo-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    border: 0;
+    border-right: 1px solid var(--demo-stroke);
+    background: transparent;
+    color: var(--demo-muted);
+    font-size: var(--home-label);
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition:
+        background-color 150ms cubic-bezier(0.28, 0.11, 0.24, 1),
+        color 150ms cubic-bezier(0.28, 0.11, 0.24, 1);
+}
+
+.ic-home .demo-tab svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+}
+
+.ic-home .demo-tab:hover {
+    color: var(--demo-text);
+    background: color-mix(in srgb, var(--demo-text) 5%, transparent);
+}
+
+.ic-home .demo-tab.is-active {
+    background: var(--demo-bg);
     color: var(--demo-text);
     font-weight: 600;
 }
 
+/* 顶部 2px 选择蓝指示线，保持 Precision Studio 克制克勤 */
+.ic-home .demo-tab.is-active::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: var(--demo-active);
+}
+
+.ic-home .demo-bar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
 .ic-home .demo-bar-meta {
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ic-home .demo-bar-open {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 3px;
+    color: var(--demo-muted);
+    text-decoration: none;
+    transition:
+        background-color 150ms cubic-bezier(0.28, 0.11, 0.24, 1),
+        color 150ms cubic-bezier(0.28, 0.11, 0.24, 1);
+}
+
+.ic-home .demo-bar-open svg {
+    width: 14px;
+    height: 14px;
+}
+
+.ic-home .demo-bar-open:hover {
+    background: color-mix(in srgb, var(--demo-text) 8%, transparent);
+    color: var(--demo-text);
 }
 
 .ic-home .demo-stage {
     position: relative;
     aspect-ratio: 700 / 470;
+    overflow: hidden;
+}
+
+/* 仅无限画布视图带点阵材质（Canvas-Surface Rule） */
+.ic-home .demo-stage-canvas {
     background-image: radial-gradient(var(--demo-dot) 1px, transparent 1px);
     background-size: 20px 20px;
-    overflow: hidden;
 }
 
 .ic-home .demo-links {
@@ -399,7 +442,7 @@
 }
 
 .ic-home .demo-node:hover {
-    border-color: color-mix(in srgb, var(--demo-active) 45%, var(--demo-stroke));
+    border-color: color-mix(in srgb, var(--demo-active) 50%, var(--demo-stroke));
 }
 
 .ic-home .demo-node:focus-visible {
@@ -461,20 +504,11 @@
     background: color-mix(in srgb, var(--demo-active) 88%, #ffffff);
 }
 
-.ic-home .demo-generate:active {
-    background: color-mix(in srgb, var(--demo-active) 84%, #000000);
-}
-
 .ic-home .demo-generate:disabled {
     color: var(--demo-muted);
     border-color: var(--demo-stroke);
     background: transparent;
     cursor: progress;
-}
-
-.ic-home .demo-generate:focus-visible {
-    outline: 1px solid var(--demo-active);
-    outline-offset: 2px;
 }
 
 .ic-home .demo-image {
@@ -514,20 +548,742 @@
     color: var(--muted-foreground);
 }
 
+/* ---------- studio preview tab ---------- */
+
+.ic-home .demo-stage-studio {
+    display: grid;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+    background: var(--demo-bg);
+}
+
+.ic-home .studio-demo-ctrl {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 14px;
+    border-right: 1px solid var(--demo-stroke);
+    background: var(--demo-panel);
+    min-width: 0;
+    overflow: hidden;
+}
+
+.ic-home .studio-demo-switch {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid var(--demo-stroke);
+    border-radius: 4px;
+    background: var(--demo-bg);
+}
+
+.ic-home .studio-demo-mode {
+    height: 26px;
+    border: 0;
+    border-radius: 2px;
+    background: transparent;
+    color: var(--demo-muted);
+    font-size: var(--home-label);
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+        background-color 150ms cubic-bezier(0.28, 0.11, 0.24, 1),
+        color 150ms cubic-bezier(0.28, 0.11, 0.24, 1);
+}
+
+.ic-home .studio-demo-mode:hover {
+    color: var(--demo-text);
+}
+
+.ic-home .studio-demo-mode.is-active {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-weight: 600;
+}
+
+.ic-home .studio-demo-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.ic-home .studio-demo-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--home-label);
+    font-weight: 600;
+    color: var(--demo-text);
+}
+
+.ic-home .studio-demo-no {
+    font-family: var(--home-mono);
+    color: var(--demo-muted);
+    font-weight: 400;
+}
+
+.ic-home .studio-demo-meta-inline {
+    margin-left: auto;
+    font-size: var(--home-label);
+    font-weight: 400;
+    color: var(--demo-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.ic-home .studio-demo-recipes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.ic-home .studio-demo-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--demo-stroke);
+    border-radius: 3px;
+    background: var(--demo-bg);
+    color: var(--demo-text);
+    font-size: var(--home-label);
+    cursor: pointer;
+    transition:
+        border-color 150ms cubic-bezier(0.28, 0.11, 0.24, 1),
+        background-color 150ms cubic-bezier(0.28, 0.11, 0.24, 1);
+}
+
+.ic-home .studio-demo-chip svg {
+    width: 12px;
+    height: 12px;
+    color: var(--demo-active);
+    flex-shrink: 0;
+}
+
+.ic-home .studio-demo-chip:hover {
+    border-color: color-mix(in srgb, var(--demo-active) 55%, var(--demo-stroke));
+}
+
+.ic-home .studio-demo-chip.is-active {
+    border-color: var(--demo-active);
+    background: color-mix(in srgb, var(--demo-active) 12%, var(--demo-panel));
+    color: var(--demo-text);
+    font-weight: 600;
+}
+
+.ic-home .studio-demo-palette {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--demo-stroke);
+    border-radius: 3px;
+    background: var(--demo-bg);
+    font-size: var(--home-label);
+    color: var(--demo-muted);
+}
+
+.ic-home .studio-demo-swatches {
+    display: inline-flex;
+    gap: 4px;
+}
+
+.ic-home .studio-demo-swatches i {
+    display: block;
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    border: 1px solid color-mix(in srgb, var(--demo-text) 18%, transparent);
+}
+
+.ic-home .studio-demo-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.ic-home .studio-demo-grid > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 8px;
+    border: 1px solid var(--demo-stroke);
+    border-radius: 3px;
+    background: var(--demo-bg);
+    min-width: 0;
+}
+
+.ic-home .studio-demo-grid-wide {
+    grid-column: 1 / -1;
+    flex-direction: row !important;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.ic-home .studio-demo-grid span {
+    font-size: var(--home-label);
+    color: var(--demo-muted);
+}
+
+.ic-home .studio-demo-grid strong {
+    font-size: var(--home-label);
+    font-weight: 600;
+    color: var(--demo-text);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 自由生图子模式：参考图槽位、@引用芯片、透明开关 */
+.ic-home .studio-demo-refs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.ic-home .studio-demo-ref {
+    position: relative;
+    height: 54px;
+    border: 1px solid var(--demo-stroke);
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--demo-bg);
+}
+
+.ic-home .studio-demo-ref img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.ic-home .studio-demo-ref i {
+    position: absolute;
+    left: 4px;
+    top: 4px;
+    width: 16px;
+    height: 16px;
+    border-radius: 2px;
+    background: rgba(20, 20, 20, 0.78);
+    color: #ffffff;
+    font-style: normal;
+    font-family: var(--home-mono);
+    font-size: var(--home-label);
+    line-height: 16px;
+    text-align: center;
+}
+
+.ic-home .studio-demo-ref-add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 54px;
+    border: 1px dashed var(--demo-stroke);
+    border-radius: 3px;
+    font-size: var(--home-label);
+    color: var(--demo-muted);
+}
+
+.ic-home .studio-demo-prompt {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    border: 1px solid var(--demo-stroke);
+    border-radius: 3px;
+    background: var(--demo-bg);
+    font-size: var(--home-label);
+    line-height: 1.6;
+    color: var(--demo-text);
+}
+
+.ic-home .studio-demo-mention {
+    display: inline-block;
+    padding: 0 5px;
+    margin-inline: 2px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--demo-active) 16%, transparent);
+    color: var(--demo-active);
+    font-weight: 600;
+}
+
+.ic-home .studio-demo-prompt-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 6px;
+    border-top: 1px solid var(--demo-stroke);
+    color: var(--demo-muted);
+}
+
+.ic-home .studio-demo-prompt-bar span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.ic-home .studio-demo-prompt-bar svg {
+    width: 12px;
+    height: 12px;
+}
+
+.ic-home .studio-demo-toggle {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--demo-muted);
+    font-size: var(--home-label);
+    font-weight: 400;
+    cursor: pointer;
+}
+
+.ic-home .studio-demo-toggle i {
+    position: relative;
+    display: inline-block;
+    width: 26px;
+    height: 14px;
+    border-radius: 9999px;
+    background: var(--demo-stroke);
+    transition: background-color 150ms cubic-bezier(0.28, 0.11, 0.24, 1);
+}
+
+.ic-home .studio-demo-toggle i::after {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 9999px;
+    background: #ffffff;
+    transition: transform 150ms cubic-bezier(0.28, 0.11, 0.24, 1);
+}
+
+.ic-home .studio-demo-toggle.is-on {
+    color: var(--demo-text);
+}
+
+.ic-home .studio-demo-toggle.is-on i {
+    background: var(--primary);
+}
+
+.ic-home .studio-demo-toggle.is-on i::after {
+    transform: translateX(12px);
+}
+
+.ic-home .studio-demo-wall {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.ic-home .studio-demo-wall-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--home-label);
+    font-weight: 600;
+    color: var(--demo-text);
+}
+
+.ic-home .studio-demo-single {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--demo-stroke);
+    border-radius: 4px;
+    background: var(--demo-panel);
+    overflow: hidden;
+}
+
+.ic-home .studio-demo-single img {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.ic-home .studio-demo-pair {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ic-home .studio-demo-card {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--demo-stroke);
+    border-radius: 4px;
+    background: var(--demo-panel);
+    overflow: hidden;
+}
+
+.ic-home .studio-demo-card.is-transparent {
+    border-color: var(--demo-active);
+}
+
+.ic-home .studio-demo-card img {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.ic-home .studio-demo-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-top: 1px solid var(--demo-stroke);
+    font-size: var(--home-label);
+    color: var(--demo-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.ic-home .studio-demo-card-foot strong {
+    font-weight: 600;
+    color: var(--demo-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ---------- agent preview tab ---------- */
+
+.ic-home .demo-stage-agent {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    background: var(--demo-bg);
+}
+
+.ic-home .agent-demo-chat {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border-right: 1px solid var(--demo-stroke);
+    background: var(--demo-panel);
+    min-width: 0;
+    overflow: hidden;
+}
+
+.ic-home .agent-demo-msg {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--demo-stroke);
+    border-radius: 4px;
+    font-size: var(--home-label);
+    line-height: 1.6;
+    color: var(--demo-text);
+}
+
+.ic-home .agent-demo-user {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 8px;
+    background: var(--demo-bg);
+}
+
+.ic-home .agent-demo-attach {
+    width: 36px;
+    height: 36px;
+    border-radius: 3px;
+    border: 1px solid var(--demo-stroke);
+    object-fit: cover;
+    flex-shrink: 0;
+}
+
+.ic-home .agent-demo-thought-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--demo-muted);
+    font-size: var(--home-label);
+    cursor: pointer;
+    align-self: flex-start;
+}
+
+.ic-home .agent-demo-thought-head svg {
+    width: 13px;
+    height: 13px;
+}
+
+.ic-home .agent-demo-thought-body {
+    padding-left: 10px;
+    border-left: 1px solid var(--demo-stroke);
+    color: var(--demo-muted);
+    font-size: var(--home-label);
+    line-height: 1.55;
+}
+
+.ic-home .agent-demo-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.ic-home .agent-demo-tool {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border: 1px solid var(--demo-stroke);
+    border-radius: 3px;
+    background: var(--demo-bg);
+    font-size: var(--home-label);
+    color: var(--demo-muted);
+}
+
+.ic-home .agent-demo-tool code {
+    font-family: var(--home-mono);
+    font-size: var(--home-label);
+    color: var(--demo-text);
+}
+
+.ic-home .agent-demo-tool-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background: var(--demo-stroke);
+    flex-shrink: 0;
+}
+
+.ic-home .agent-demo-tool.is-running .agent-demo-tool-dot {
+    background: var(--demo-active);
+}
+
+.ic-home .agent-demo-tool.is-done .agent-demo-tool-dot {
+    background: var(--success);
+}
+
+.ic-home .agent-demo-reply {
+    color: var(--demo-text);
+}
+
+.ic-home .agent-demo-foot {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--demo-stroke);
+}
+
+.ic-home .agent-demo-models {
+    font-family: var(--home-mono);
+    font-size: var(--home-label);
+    color: var(--demo-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ic-home .agent-demo-replay {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--demo-stroke);
+    border-radius: 3px;
+    background: var(--demo-bg);
+    color: var(--demo-text);
+    font-size: var(--home-label);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: border-color 150ms cubic-bezier(0.28, 0.11, 0.24, 1);
+}
+
+.ic-home .agent-demo-replay svg {
+    width: 12px;
+    height: 12px;
+}
+
+.ic-home .agent-demo-replay:hover:not(:disabled) {
+    border-color: var(--demo-active);
+    color: var(--demo-active);
+}
+
+.ic-home .agent-demo-replay:disabled {
+    opacity: 0.6;
+    cursor: progress;
+}
+
+.ic-home .agent-demo-results {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.ic-home .agent-demo-grid {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ic-home .agent-demo-skeleton {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--demo-stroke);
+    border-radius: 4px;
+    background: var(--demo-panel);
+    overflow: hidden;
+    font-size: var(--home-label);
+    color: var(--demo-muted);
+}
+
+.ic-home .agent-demo-sweep {
+    position: absolute;
+    inset: 0;
+    width: 45%;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--demo-text) 8%, transparent), transparent);
+    pointer-events: none;
+}
+
+/* ---------- 01 four-studio matrix ---------- */
+
+.ic-home .studio-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    list-style: none;
+}
+
+.ic-home .studio-card {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border: 1px solid var(--home-rule);
+    border-radius: 4px;
+    background: var(--card);
+    overflow: hidden;
+    transition: border-color 150ms cubic-bezier(0.28, 0.11, 0.24, 1);
+}
+
+.ic-home .studio-card:hover {
+    border-color: color-mix(in srgb, var(--primary) 55%, var(--home-rule));
+}
+
+.ic-home .studio-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: 36px;
+    padding-inline: 14px;
+    border-bottom: 1px solid var(--home-rule);
+}
+
+.ic-home .studio-card-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--home-body);
+    font-weight: 600;
+    color: var(--foreground);
+}
+
+.ic-home .studio-card-title svg {
+    width: 15px;
+    height: 15px;
+    color: var(--muted-foreground);
+    flex-shrink: 0;
+}
+
+.ic-home .studio-card-badge {
+    font-family: var(--home-mono);
+    font-size: var(--home-label);
+    color: var(--muted-foreground);
+    white-space: nowrap;
+}
+
+.ic-home .studio-card-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 16px 14px;
+}
+
+.ic-home .studio-card-body p {
+    font-size: var(--home-body);
+    line-height: 1.65;
+    color: var(--muted-foreground);
+}
+
+.ic-home .studio-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 36px;
+    padding-inline: 14px;
+    border-top: 1px solid var(--home-rule);
+    font-size: var(--home-label);
+    font-weight: 500;
+    color: var(--muted-foreground);
+    text-decoration: none;
+    transition:
+        background-color 150ms cubic-bezier(0.28, 0.11, 0.24, 1),
+        color 150ms cubic-bezier(0.28, 0.11, 0.24, 1);
+}
+
+.ic-home .studio-card-foot svg {
+    width: 14px;
+    height: 14px;
+    transition: transform 150ms cubic-bezier(0.28, 0.11, 0.24, 1);
+}
+
+.ic-home .studio-card-foot:hover {
+    background: color-mix(in srgb, var(--primary) 8%, transparent);
+    color: var(--primary);
+}
+
+.ic-home .studio-card-foot:hover svg {
+    transform: translateX(2px);
+}
+
 /* ---------- the real screen ---------- */
 
-/* 全页只有文字与示意画布两种材质，这里补一层真截图。
-   这一节整块铺成台面色：页面从底色降一层，截图压在台面上像一块凹进去的屏，
-   不再给图加第二个边框——边框是卡片的语言，台面才是这一节的层次 */
 .ic-home .shot {
     padding-block: var(--home-band-top) var(--home-band-bottom);
     border-bottom: 1px solid var(--home-rule);
     background: var(--card);
 }
 
-/* 章节头统一用同一副骨架：左列标题（可带序号），右列说明从第二列起笔。
-   以前说明是 justify-self: end 贴右边缘，1216 的容器里会留下 700px 的洞，
-   标题和说明读成两段不相干的话；现在两者之间只隔一个网格间距 */
 .ic-home .shot-head,
 .ic-home .section-head,
 .ic-home .close,
@@ -584,9 +1340,6 @@
     min-width: 0;
 }
 
-/* 章节标记只占 label 一档，靠它把「标记 / 标题 / 正文」分成三级；
-   后面拖一小截发丝，和 01 那三列之间的连线是同一套笔画。
-   五种头部（全貌 / 01 / 02 / 03 / 开始）用的是同一个配方，标题因此都在同一条基线上 */
 .ic-home .section-no {
     display: inline-flex;
     align-items: center;
@@ -606,7 +1359,7 @@
     background: var(--home-rule);
 }
 
-/* steps */
+/* steps + subhead inside 02 */
 
 .ic-home .steps {
     display: grid;
@@ -621,8 +1374,6 @@
     border-top: 1px solid var(--home-rule);
 }
 
-/* 三列之间的发丝线把三步连成一条链，和画布上的连线是同一套语言。
-   这一组不再编号：章节标记已经是 01，三步再挂 01/02/03 就成了两层数字 */
 .ic-home .steps li:not(:last-child)::after {
     content: "";
     position: absolute;
@@ -646,11 +1397,23 @@
     color: var(--muted-foreground);
 }
 
+.ic-home .canvas-subhead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px 24px;
+    margin-top: clamp(32px, 3.6vw, 48px);
+    margin-bottom: 14px;
+}
+
+.ic-home .canvas-subhead p {
+    font-size: var(--home-label);
+    color: var(--muted-foreground);
+}
+
 /* node shelf */
 
-/* 七种节点不排成表，直接摆成七张节点卡——卡片取的就是画布上节点的样子：
-   32px 标题栏加图标，下面是说明，底色比页面高一档。
-   最长的那条（图片处理）占两列，七张正好铺满 4 × 2，不留空位 */
 .ic-home .node-shelf {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -696,7 +1459,6 @@
     color: var(--muted-foreground);
 }
 
-/* 七张卡是奇数：4 列时末张占两列、3 列时末张通栏，两种排法都正好铺满，不留空格 */
 @media (min-width: 1200px) {
     .ic-home .node-card:last-child {
         grid-column: span 2;
@@ -713,10 +1475,8 @@
     }
 }
 
-/* params */
+/* params & channels */
 
-/* 参数这一节反过来收敛：名字退成 12 号灰字，值（chip）才是内容。
-   读起来像生成配置节点里的一排设置行，而不是又一张标题加粗的表 */
 .ic-home .params {
     list-style: none;
     border-top: 1px solid var(--home-rule);
@@ -724,10 +1484,10 @@
 
 .ic-home .params li {
     display: grid;
-    grid-template-columns: minmax(0, 96px) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 108px) minmax(0, 1fr);
     column-gap: 24px;
     align-items: center;
-    padding-block: 12px;
+    padding-block: 13px;
     border-bottom: 1px solid var(--home-rule);
 }
 
@@ -746,6 +1506,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+    list-style: none;
 }
 
 .ic-home .chip {
@@ -758,7 +1519,12 @@
     color: var(--foreground);
 }
 
-/* ---------- the tone change ---------- */
+/* 工作台卡片内嵌在 --card 上，chip 用 --background 拉开一档层次 */
+.ic-home .studio-card .chip {
+    background: var(--background);
+}
+
+/* ---------- 04 local statement ---------- */
 
 .ic-home .local {
     background: var(--card);
@@ -767,11 +1533,12 @@
 }
 
 .ic-home .statement {
+    margin-top: 10px;
     font-size: var(--home-title);
     font-weight: 600;
     line-height: 1.4;
     letter-spacing: -0.02em;
-    max-width: 17em;
+    max-width: 20em;
     white-space: pre-line;
     overflow-wrap: break-word;
 }
@@ -780,7 +1547,7 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 40px;
-    margin-top: 40px;
+    margin-top: 36px;
     list-style: none;
 }
 
@@ -788,19 +1555,21 @@
     padding-top: 12px;
     border-top: 1px solid var(--border);
     font-size: var(--home-label);
-    line-height: 1.6;
+    line-height: 1.65;
     color: var(--muted-foreground);
 }
 
 /* ---------- close ---------- */
 
-/* 骨架同上：标记 + 标题 + 说明在左列，动作贴右边缘。
-   说明现在跟着标题待在 section-title 里，所以只补一点缝，让它和标题的 8px 叠成 12 */
 .ic-home .close .lead {
     margin-top: 4px;
 }
 
-.ic-home .close-action {
+.ic-home .close-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
     justify-self: end;
 }
 
@@ -810,7 +1579,6 @@
     padding-block: 40px 32px;
 }
 
-/* 骨架同上，脚步是两列顶对齐 */
 .ic-home .foot-grid {
     align-items: start;
 }
@@ -877,7 +1645,7 @@
 
 /* ---------- small screens ---------- */
 
-@media (max-width: 900px) {
+@media (max-width: 960px) {
     .ic-home .hero {
         min-height: 0;
     }
@@ -886,18 +1654,20 @@
         padding-block: 32px 40px;
     }
 
-    /* 索引在窄屏下改成三行堆叠，横排会挤成两行字 */
     .ic-home .index ol {
-        grid-template-columns: minmax(0, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .ic-home .index li + li {
+    .ic-home .index li:nth-child(odd) {
         border-left: 0;
+    }
+
+    .ic-home .index li:nth-child(n + 3) {
         border-top: 1px solid var(--home-rule);
     }
 
-    .ic-home .index a {
-        padding: 12px 0;
+    .ic-home .index li:nth-child(odd) a {
+        padding-left: 0;
     }
 
     .ic-home .stage-grid,
@@ -916,21 +1686,22 @@
 
     .ic-home .section-head .lead,
     .ic-home .shot-head .lead,
-    .ic-home .close-action {
+    .ic-home .close-actions {
         justify-self: start;
+        justify-content: flex-start;
     }
 
-    /* 截图在窄屏上裁掉两侧，留住生成配置与图片这一段 */
     .ic-home .shot-frame img {
         aspect-ratio: 4 / 3;
         object-fit: cover;
         object-position: 68% center;
     }
 
+    .ic-home .studio-grid,
     .ic-home .steps,
     .ic-home .facts {
         grid-template-columns: minmax(0, 1fr);
-        gap: 20px;
+        gap: 16px;
     }
 
     .ic-home .steps li::after {
@@ -946,13 +1717,16 @@
         row-gap: 6px;
     }
 
-    /* 画布收成一列，按阅读顺序排 */
-    .ic-home .demo-bar {
-        height: 28px;
+    /* 窄屏舞台：自适应高度，避免 700/470 比例在手机里被挤扁 */
+    .ic-home .demo-bar-meta {
+        display: none;
     }
 
     .ic-home .demo-stage {
         aspect-ratio: auto;
+    }
+
+    .ic-home .demo-stage-canvas {
         display: flex;
         flex-direction: column;
         gap: 8px;
@@ -976,8 +1750,30 @@
         height: 160px;
     }
 
-    .ic-home .demo-caption {
-        display: none;
+    .ic-home .demo-stage-studio,
+    .ic-home .demo-stage-agent {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .ic-home .studio-demo-ctrl,
+    .ic-home .agent-demo-chat {
+        border-right: 0;
+        border-bottom: 1px solid var(--demo-stroke);
+    }
+
+    .ic-home .studio-demo-single img {
+        height: 200px;
+    }
+
+    .ic-home .studio-demo-pair,
+    .ic-home .agent-demo-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .ic-home .studio-demo-card img,
+    .ic-home .agent-demo-skeleton {
+        height: 130px;
     }
 
     .ic-home .statement {
@@ -985,8 +1781,25 @@
     }
 }
 
-/* 手机竖屏只剩两格太窄，节点卡收成一列 */
 @media (max-width: 639px) {
+    .ic-home .index ol {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .ic-home .index li + li {
+        border-left: 0;
+        border-top: 1px solid var(--home-rule);
+    }
+
+    .ic-home .index a,
+    .ic-home .index li + li a {
+        padding: 12px 0;
+    }
+
+    .ic-home .demo-tab {
+        padding: 0 9px;
+    }
+
     .ic-home .node-shelf {
         grid-template-columns: minmax(0, 1fr);
     }

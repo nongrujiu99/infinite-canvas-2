@@ -6,11 +6,12 @@ import { useTranslation } from "react-i18next";
 import { PromptTemplateDialog, type PromptTemplateDraft } from "@/components/prompts/prompt-template-dialog";
 import { STUDIO_RESULT_DRAG_TYPE } from "@/constant/studio/drag";
 import { EDIT_INPUT_MAX } from "@/constant/studio/edit";
-import { STUDIO_MODE_LABEL_KEY } from "@/constant/studio/modes";
+import { STUDIO_ENTRY_LABEL_KEY, STUDIO_MODE_LABEL_KEY } from "@/constant/studio/modes";
 import { useConfirmDelete } from "@/hooks/use-confirm-delete";
 import { parseAspectRatio } from "@/lib/media-size";
 import { cn } from "@/lib/utils";
-import { useEcomStudioStore, useStudioMode, type StudioResult } from "@/stores/studio/use-ecom-studio-store";
+import { rebuildImageUrl } from "@/services/image-storage";
+import { useEcomStudioStore, useStudioMode, type StudioEntry, type StudioResult } from "@/stores/studio/use-ecom-studio-store";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { usePromptLibraryStore } from "@/stores/use-prompt-library-store";
 
@@ -108,10 +109,10 @@ function useColumnCount() {
 /**
  * 生成用时。
  *
- * 出图要等 20–60 秒，光有个转圈看不出「到底还在不在跑」。一个走字计时器是最省事的
- * 证据：数字在动，用户就不会以为卡死了。停止生成时归零，下一次从 0 重新数。
+ * 出图要等 20–60 秒，光有个转圈看不出「到底还在不在跑」。按实际 startedAt 计算，
+ * 切页返回或双入口并发时都能准确反映仍在跑的最早批次已等待多久。
  */
-function useElapsedSeconds(active: boolean) {
+function useElapsedSeconds(active: boolean, startedAt: number) {
     const [seconds, setSeconds] = useState(0);
 
     useEffect(() => {
@@ -119,11 +120,12 @@ function useElapsedSeconds(active: boolean) {
             setSeconds(0);
             return;
         }
-        const startedAt = Date.now();
-        setSeconds(0);
-        const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - startedAt) / 1000)), 1000);
+        const origin = startedAt || Date.now();
+        const sync = () => setSeconds(Math.max(0, Math.floor((Date.now() - origin) / 1000)));
+        sync();
+        const timer = window.setInterval(sync, 1000);
         return () => window.clearInterval(timer);
-    }, [active]);
+    }, [active, startedAt]);
 
     return seconds;
 }
@@ -134,7 +136,7 @@ function useElapsedSeconds(active: boolean) {
  * 宽高比也照这次的档位来——出图时是同一格从骨架换成照片，而不是整块面板重排。
  * 扫光按序号错开，生成两张以上时不会同步呼吸。
  */
-function PendingCard({ ratio, aspect, index }: { ratio: string; aspect: number; index: number }) {
+function PendingCard({ label, ratio, aspect, index }: { label?: string; ratio: string; aspect: number; index: number }) {
     const { t } = useTranslation();
 
     return (
@@ -150,12 +152,20 @@ function PendingCard({ ratio, aspect, index }: { ratio: string; aspect: number; 
                 </div>
             </div>
             <figcaption className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground/70">
-                <span className="min-w-0 truncate">{t("studio.result.working")}</span>
+                <span className="min-w-0 truncate">{label || t("studio.result.working")}</span>
                 <span className="opacity-40">·</span>
                 <span className="shrink-0 tabular-nums">{ratio}</span>
             </figcaption>
         </figure>
     );
+}
+
+function extensionOf(mimeType: string) {
+    const mime = mimeType.toLowerCase();
+    if (mime.includes("jpeg") || mime.includes("jpg")) return "jpg";
+    if (mime.includes("webp")) return "webp";
+    if (mime.includes("gif")) return "gif";
+    return "png";
 }
 
 /**
@@ -165,12 +175,29 @@ function PendingCard({ ratio, aspect, index }: { ratio: string; aspect: number; 
  * 少数情况下本地副本已经丢了，地址永远还原不出来。两种状态都要有自己的样子，
  * 否则用户看到的是破图图标或一整片 alt 文字。
  */
-function ResultImage({ item, dimmed, ready }: { item: StudioResult; dimmed: boolean; ready: boolean }) {
+function ResultImage({ item, dimmed, ready, onHealed }: { item: StudioResult; dimmed: boolean; ready: boolean; onHealed: (url: string) => void }) {
     const { t } = useTranslation();
     const [failed, setFailed] = useState(false);
+    const healedRef = useRef(false);
 
     // 地址被还原后重新给一次机会，不要把上一轮的失败状态带下来
-    useEffect(() => setFailed(false), [item.dataUrl]);
+    useEffect(() => {
+        setFailed(false);
+        healedRef.current = false;
+    }, [item.dataUrl]);
+
+    const handleError = () => {
+        // 内存中缓存的 blob: 地址可能已失效，先从 IndexedDB 重建一次自愈
+        if (item.storageKey && !healedRef.current) {
+            healedRef.current = true;
+            void rebuildImageUrl(item.storageKey).then((rebuilt) => {
+                if (rebuilt && rebuilt !== item.dataUrl) onHealed(rebuilt);
+                else setFailed(true);
+            });
+            return;
+        }
+        setFailed(true);
+    };
 
     // 还原还没跑完：先给一块安静的空位，不谎称「加载中」也不谎称「已失效」
     if (!item.dataUrl && !ready) return <div className="size-full animate-pulse bg-muted/60" />;
@@ -191,7 +218,7 @@ function ResultImage({ item, dimmed, ready }: { item: StudioResult; dimmed: bool
             className="size-full object-cover"
             style={{ width: "100%", height: "100%", ...(dimmed ? { opacity: 0.5 } : null) }}
             preview={{ cover: <Maximize2 className="size-4" /> }}
-            onError={() => setFailed(true)}
+            onError={handleError}
         />
     );
 }
@@ -202,22 +229,29 @@ export function ResultGrid() {
     const confirmDelete = useConfirmDelete();
     const results = useEcomStudioStore((state) => state.results);
     const resultsReady = useEcomStudioStore((state) => state.resultsReady);
+    const entry = useEcomStudioStore((state) => state.entry);
     const mode = useStudioMode();
-    const generating = useEcomStudioStore((state) => state.generating);
-    // 骨架卡只认生成开始时的快照：生成中改张数 / 比例不该影响正在跑的这批
-    const pendingCount = useEcomStudioStore((state) => state.pendingCount);
-    const pendingRatio = useEcomStudioStore((state) => state.pendingRatio);
-    const pendingDelivered = useEcomStudioStore((state) => state.pendingDelivered);
-    const generateNotice = useEcomStudioStore((state) => state.generateNotice);
+    // 共用结果墙汇总两个入口正在跑的批次：支持产品图与自由生图同时生成、各自展示骨架卡
+    const runs = useEcomStudioStore((state) => state.runs);
+    const activeEntries = useMemo(
+        () => (["product", "free"] as StudioEntry[]).filter((key) => runs[key].generating),
+        [runs],
+    );
+    const anyGenerating = activeEntries.length > 0;
+    const totalPendingCount = activeEntries.reduce((sum, key) => sum + runs[key].pendingCount, 0);
+    const earliestStartedAt = activeEntries.length ? Math.min(...activeEntries.map((key) => runs[key].startedAt || Date.now())) : 0;
+    // 交付提示按当前入口展示，避免自由生图的「透明底未生效」串到产品图下
+    const generateNotice = runs[entry].generating ? undefined : runs[entry].notice;
     const clearResults = useEcomStudioStore((state) => state.clearResults);
     const removeResult = useEcomStudioStore((state) => state.removeResult);
+    const updateResultUrl = useEcomStudioStore((state) => state.updateResultUrl);
     const addAsset = useAssetStore((state) => state.addAsset);
     const addPromptTemplate = usePromptLibraryStore((state) => state.addPrompt);
     const addResultAsEditInput = useEcomStudioStore((state) => state.addResultAsEditInput);
     const [templateOf, setTemplateOf] = useState<StudioResult | null>(null);
     /** 正在被拖动的那张：淡下去，和「拖起来了」有对应的视觉反馈。 */
     const [draggingId, setDraggingId] = useState<string>();
-    const elapsed = useElapsedSeconds(generating);
+    const elapsed = useElapsedSeconds(anyGenerating, earliestStartedAt);
     const { ref: gridRef, count: columnCount } = useColumnCount();
 
     /*
@@ -237,6 +271,10 @@ export function ResultGrid() {
     const tagsOf = (item: StudioResult) => [item.mode === "product" ? t("studio.result.tagProduct") : t(STUDIO_MODE_LABEL_KEY[item.mode]), item.label];
 
     const saveToAssets = (item: StudioResult) => {
+        if (!item.dataUrl) {
+            message.error(t("studio.result.imageMissing"));
+            return;
+        }
         addAsset({
             kind: "image",
             title: `${item.label} · ${item.ratio}`,
@@ -264,11 +302,20 @@ export function ResultGrid() {
     };
 
     const download = (item: StudioResult) => {
+        if (!item.dataUrl) {
+            message.error(t("studio.result.imageMissing"));
+            return;
+        }
         const link = document.createElement("a");
         link.href = item.dataUrl;
         // 产品图沿用 `ecom-配方-比例-id`；另两种没有配方，用 `image-模式` 打头
         const slug = item.mode === "product" ? `ecom-${item.styleId ?? "style"}` : `image-${item.mode}`;
-        link.download = `${slug}-${item.ratio.replace(":", "x")}-${item.id}.png`;
+        link.download = `${slug}-${item.ratio.replace(":", "x")}-${item.id}.${extensionOf(item.mimeType)}`;
+        // 远端跨域直链浏览器会忽略 download 属性，补 target="_blank" 避免把当前工作台导航走
+        if (/^https?:\/\//i.test(item.dataUrl)) {
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+        }
         link.click();
     };
 
@@ -315,34 +362,40 @@ export function ResultGrid() {
     };
 
     /*
-     * 一次请求出 count 张，所以生成中摆 count 个位。
-     * 每回填一张就让出一个骨架位：骨架数与结果数同步变化，才是「逐张出图」的进度，
-     * 而不是一直摆着 N 个空位到最后一次性消失。
+     * 汇总两个入口正在生成的剩余骨架卡：每批按自己的比例和剩余张数占位，
+     * 双入口同时生成时都能各自逐张让位，互不打架。
      */
-    const pending = generating ? Math.max(0, pendingCount - pendingDelivered) : 0;
-    const pendingAspect = aspectOfRatio(pendingRatio || "1:1");
+    const pendingCells = useMemo(() => {
+        const dual = activeEntries.length > 1;
+        const list: { key: string; kind: "pending"; index: number; ratio: string; aspect: number; label?: string }[] = [];
+        for (const runEntry of activeEntries) {
+            const run = runs[runEntry];
+            const remaining = Math.max(0, run.pendingCount - run.deliveredIds.length);
+            const ratio = run.pendingRatio || "1:1";
+            const aspect = aspectOfRatio(ratio);
+            const label = dual ? t(STUDIO_ENTRY_LABEL_KEY[runEntry]) : undefined;
+            for (let i = 0; i < remaining; i += 1) {
+                list.push({ key: `pending-${runEntry}-${i}`, kind: "pending", index: list.length, ratio, aspect, label });
+            }
+        }
+        return list;
+    }, [activeEntries, runs, t]);
 
     const buckets = useMemo(() => {
         /*
-         * 顺序是「这一批已经出的图 → 还没出的骨架 → 更早的结果」。
-         * 新图落在最左上、骨架紧跟在它后面，出图时是原地替换而不是整面墙重排；
-         * 更早的结果排在后面，骨架不会被几十张旧图挤到看不见的底部。
-         * addResults 是前插，所以本批前 pendingDelivered 条就是这一批的图。
+         * 顺序是「仍在跑的批次已经出的图 → 还没出的骨架 → 更早的结果」。
+         * 用 deliveredIds 精确标记本批已交付结果，双入口交错出图或中途删图都不会算错位置。
          */
-        const fresh = results.slice(0, pendingDelivered).map((item) => ({ key: item.id, kind: "result" as const, item, aspect: aspectOf(item) }));
-        const older = results.slice(pendingDelivered).map((item) => ({ key: item.id, kind: "result" as const, item, aspect: aspectOf(item) }));
-        const cells = [
-            ...fresh,
-            ...Array.from({ length: pending }, (_, index) => ({ key: `pending-${index}`, kind: "pending" as const, index, aspect: pendingAspect })),
-            ...older,
-        ];
-        return distribute(cells, columnCount);
-    }, [columnCount, pending, pendingAspect, pendingDelivered, results]);
+        const delivered = new Set(activeEntries.flatMap((key) => runs[key].deliveredIds));
+        const fresh = results.filter((item) => delivered.has(item.id)).map((item) => ({ key: item.id, kind: "result" as const, item, aspect: aspectOf(item) }));
+        const older = results.filter((item) => !delivered.has(item.id)).map((item) => ({ key: item.id, kind: "result" as const, item, aspect: aspectOf(item) }));
+        return distribute([...fresh, ...pendingCells, ...older], columnCount);
+    }, [activeEntries, columnCount, pendingCells, results, runs]);
 
     // 空态提示跟着模式走：文生图没有产品图可上传，照搬电商那句会让人找不到东西
     const emptyHint = mode === "product" ? t("studio.result.emptyHint") : mode === "text" ? t("studio.result.emptyHintText") : t("studio.result.emptyHintEdit");
 
-    if (!results.length && !pending) {
+    if (!results.length && !pendingCells.length) {
         return (
             <div className="flex h-full min-h-[15rem] items-center justify-center">
                 <div className="flex max-w-[22rem] flex-col items-center gap-1.5 px-6 text-center">
@@ -358,14 +411,14 @@ export function ResultGrid() {
         <div className="space-y-2">
             {/* 生成中把「共 N 张 / 清空」换成进度行：数量、用时都在这，不用去底栏找 */}
             <div className="flex min-h-6 items-center justify-between gap-2 px-0.5">
-                {generating ? (
+                {anyGenerating ? (
                     <>
                         <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                             <span className="size-1.5 animate-pulse rounded-full bg-primary" />
                             {t("studio.result.working")}
                         </span>
                         <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                            {t("studio.result.workingMeta", { count: pendingCount, seconds: elapsed })}
+                            {t("studio.result.workingMeta", { count: totalPendingCount, seconds: elapsed })}
                         </span>
                     </>
                 ) : (
@@ -378,8 +431,8 @@ export function ResultGrid() {
                 )}
             </div>
 
-            {/* 少出了几张：结果照常保留，但要让用户知道这批不是完整的 */}
-            {!generating && generateNotice ? <p className="px-0.5 text-xs leading-5 text-amber-700 dark:text-amber-400">{generateNotice}</p> : null}
+            {/* 少出了几张 / 透明底未生效：按当前入口展示 */}
+            {generateNotice ? <p className="px-0.5 text-xs leading-5 text-amber-700 dark:text-amber-400">{generateNotice}</p> : null}
 
             {/* 宽高比各自为政，列高参差——所以分列而不是排成网格，短图下面不留白条 */}
             <div ref={gridRef} className="flex items-start gap-2">
@@ -387,7 +440,7 @@ export function ResultGrid() {
                     <div key={columnIndex} className="flex min-w-0 flex-1 flex-col gap-2">
                         {column.map((cell) =>
                             cell.kind === "pending" ? (
-                                <PendingCard key={cell.key} ratio={pendingRatio} aspect={cell.aspect} index={cell.index} />
+                                <PendingCard key={cell.key} label={cell.label} ratio={cell.ratio} aspect={cell.aspect} index={cell.index} />
                             ) : (
                                 <figure
                                     key={cell.key}
@@ -415,7 +468,7 @@ export function ResultGrid() {
                                         }}
                                         onDragEnd={() => setDraggingId(undefined)}
                                     >
-                                        <ResultImage item={cell.item} dimmed={generating} ready={resultsReady} />
+                                        <ResultImage item={cell.item} dimmed={anyGenerating} ready={resultsReady} onHealed={(url) => updateResultUrl(cell.item.id, url)} />
                                         {/* 操作只在实际用到时出现，静止状态只留图，图墙才干净 */}
                                         <div className="absolute inset-x-0 bottom-0 flex justify-end gap-0.5 p-1 opacity-100 transition md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
                                             {/* 图生图的主线是「拿这张继续改」，所以排在第一个 */}
@@ -473,7 +526,7 @@ export function ResultGrid() {
             </div>
 
             {/* 第一次用不知道要等多久，这里给个量级；等太久再换成另一句，免得以为已经死了 */}
-            {generating ? (
+            {anyGenerating ? (
                 <p className="px-0.5 text-xs leading-5 text-muted-foreground">{elapsed >= 45 ? t("studio.result.workingSlow") : t("studio.result.workingHint")}</p>
             ) : null}
 

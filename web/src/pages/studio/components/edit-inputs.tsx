@@ -59,7 +59,6 @@ export function EditInputs() {
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
 
-    const remaining = EDIT_INPUT_MAX - inputs.length;
     // 一张都没有时整行进图：一格 + 三格空白看起来像缺了半页，横条也更明确地说「这里可以放」
     const empty = inputs.length === 0;
 
@@ -81,11 +80,12 @@ export function EditInputs() {
             const result = await reverseStudioPrompt(config, { image, signal: controller.signal });
             if (controller.signal.aborted) return;
             /*
-             * 先写正文、再挂撤销点：setPrompt 会清掉旧的还原点（手输 / 优化的快照），
-             * 反推自己必须在这之后重新挂上，撤销才有东西可退。
+             * 先读当前最新正文做撤销快照，再写正文、挂撤销点：
+             * 反推等待期间用户可能手改过正文，读闭包旧值会丢掉用户刚写的内容。
              */
+            const previousPrompt = useEcomStudioStore.getState().prompt;
             setPrompt(result);
-            setPromptUndo({ kind: "reverse", prompt, imageId: image.id });
+            setPromptUndo({ kind: "reverse", prompt: previousPrompt, imageId: image.id });
             if (result.length >= STUDIO_PROMPT_MAX) message.info(t("studio.mode.reverseTruncated", { max: STUDIO_PROMPT_MAX }));
             message.success(t("studio.mode.reverseDone"), 6);
         } catch (error) {
@@ -131,23 +131,28 @@ export function EditInputs() {
                 message.error(t("studio.product.notImage"));
                 return;
             }
-            const accepted = images.slice(0, remaining);
+            const currentRemaining = Math.max(0, EDIT_INPUT_MAX - useEcomStudioStore.getState().editInputs.length);
+            const accepted = images.slice(0, currentRemaining);
             if (images.length > accepted.length) message.info(t("studio.mode.editTooMany", { max: EDIT_INPUT_MAX }));
             if (!accepted.length) return;
             setUploading(true);
             try {
+                let addedCount = 0;
                 for (const file of accepted) {
+                    if (useEcomStudioStore.getState().editInputs.length >= EDIT_INPUT_MAX) break;
                     const uploaded = await uploadImage(file);
+                    if (useEcomStudioStore.getState().editInputs.length >= EDIT_INPUT_MAX) break;
                     addEditInput({ id: nanoid(), name: file.name || "clipboard-image.png", type: uploaded.mimeType, dataUrl: uploaded.url, storageKey: uploaded.storageKey });
+                    addedCount += 1;
                 }
-                if (source === "paste") message.success(t("studio.mode.pasteAdded", { count: accepted.length }));
+                if (source === "paste" && addedCount > 0) message.success(t("studio.mode.pasteAdded", { count: addedCount }));
             } catch (error) {
                 message.error(error instanceof Error ? error.message : t("studio.product.uploadFailed"));
             } finally {
                 setUploading(false);
             }
         },
-        [addEditInput, message, remaining, t],
+        [addEditInput, message, t],
     );
 
     /** 判断这次拖动是不是结果墙来的。`types` 在 dragover 阶段就能读，`getData` 要到 drop。 */

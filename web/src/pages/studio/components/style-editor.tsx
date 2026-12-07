@@ -70,18 +70,36 @@ export type StyleEditorProps = {
     /** 「从风格图识别」要跑识别，需要当前生效的模型渠道。 */
     config?: AiConfig;
     /** 识别成功后把新风格交给上层落库；不传就不显示识别入口。 */
-    onImportStyle?: (style: EcomStyle) => void;
+    onImportStyle?: (style: EcomStyle, filled: string[]) => void;
 };
+
+function splitCommaList(text: string) {
+    return text
+        .split(/[,，]/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+}
+
+/** `<input type="color">` 仅支持 7 位 #rrggbb，3 位 hex（如 #FFF）需先展开避免退回黑色。 */
+function toColorPickerHex(value: string) {
+    if (!isHexColor(value)) return "#FFFFFF";
+    const raw = value.trim().slice(1);
+    if (raw.length === 3) return `#${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}`.toUpperCase();
+    return `#${raw}`.toUpperCase();
+}
 
 export function StyleEditor({ style, dirtyFields, onSave, onCancel, onReset, config, onImportStyle }: StyleEditorProps) {
     const [draft, setDraft] = useState<EcomStyle>(style);
+    // 逗号分隔输入框单独保留原始文本，避免输入逗号或词间空格时被 split/trim/join 立即吞掉
+    const [keywordsText, setKeywordsText] = useState(() => style.keywords.join(", "));
+    const [avoidText, setAvoidText] = useState(() => style.avoid.join(", "));
     const [errors, setErrors] = useState<string[]>([]);
     const [showPreview, setShowPreview] = useState(false);
 
+    // 顶部工具栏切换启用态只同步 enabled，不丢弃表单里其它未保存的编辑
     useEffect(() => {
-        setDraft(style);
-        setErrors([]);
-    }, [style]);
+        setDraft((prev) => (prev.id === style.id ? { ...prev, enabled: style.enabled } : style));
+    }, [style.enabled, style.id]);
 
     const patch = (value: Partial<EcomStyle>) => setDraft((prev) => ({ ...prev, ...value }));
     const isDirty = (field: EcomStyleField) => dirtyFields.includes(field);
@@ -172,16 +190,13 @@ export function StyleEditor({ style, dirtyFields, onSave, onCancel, onReset, con
                 <FieldCard field="keywords" dirty={isDirty("keywords")}>
                     <input
                         className={INPUT}
-                        value={draft.keywords.join(", ")}
+                        value={keywordsText}
                         placeholder="clean, minimal, soft shadow"
-                        onChange={(event) =>
-                            patch({
-                                keywords: event.target.value
-                                    .split(",")
-                                    .map((item) => item.trim())
-                                    .filter(Boolean),
-                            })
-                        }
+                        onChange={(event) => {
+                            const text = event.target.value;
+                            setKeywordsText(text);
+                            patch({ keywords: splitCommaList(text) });
+                        }}
                     />
                     <p className="mt-1.5 text-xs text-muted-foreground">逗号分隔，至少保留一个。</p>
                 </FieldCard>
@@ -207,7 +222,7 @@ export function StyleEditor({ style, dirtyFields, onSave, onCancel, onReset, con
                                             <input
                                                 type="color"
                                                 className="size-7 cursor-pointer rounded-lg border border-border bg-transparent"
-                                                value={isHexColor(palette[role]) ? palette[role] : "#FFFFFF"}
+                                                value={toColorPickerHex(palette[role])}
                                                 onChange={(event) => updatePalette(index, withColor(palette, role, event.target.value.toUpperCase()))}
                                             />
                                             <input className={cn(INPUT, "h-7 px-1.5 font-mono text-xs")} value={palette[role]} onChange={(event) => updatePalette(index, withColor(palette, role, event.target.value))} />
@@ -241,16 +256,13 @@ export function StyleEditor({ style, dirtyFields, onSave, onCancel, onReset, con
                 <FieldCard field="avoid" dirty={isDirty("avoid")}>
                     <input
                         className={INPUT}
-                        value={draft.avoid.join(", ")}
+                        value={avoidText}
                         placeholder="extra buttons, warped housing"
-                        onChange={(event) =>
-                            patch({
-                                avoid: event.target.value
-                                    .split(",")
-                                    .map((item) => item.trim())
-                                    .filter(Boolean),
-                            })
-                        }
+                        onChange={(event) => {
+                            const text = event.target.value;
+                            setAvoidText(text);
+                            patch({ avoid: splitCommaList(text) });
+                        }}
                     />
                 </FieldCard>
 

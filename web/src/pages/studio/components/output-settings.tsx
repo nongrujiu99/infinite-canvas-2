@@ -6,8 +6,8 @@ import { ModelPicker } from "@/components/model-picker";
 import { imageEditModels, supportsImageEditModel } from "@/lib/canvas/image-edit-preferences";
 import { supportsTransparentBackground } from "@/lib/image-model-capabilities";
 import { adaptMediaSizeToModel, imageSizePresets, mediaRatioOptionsForModel, mediaScaleOptionsForModel, parsePixelSize } from "@/lib/media-size";
-import { useEcomStudioStore } from "@/stores/studio/use-ecom-studio-store";
-import { modelOptionName, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
+import { useEcomStudioStore, type StudioEntry } from "@/stores/studio/use-ecom-studio-store";
+import { modelOptionName, resolveModelChannel, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 
 /** 字段标签与下拉的统一样式；生成设置与输出参数共用，避免两个文件各写一套。 */
 export const FIELD_LABEL = "mb-1 block text-xs font-medium tracking-wide text-muted-foreground";
@@ -20,7 +20,7 @@ export const PICKER = "h-7 w-full rounded-lg bg-transparent px-1.5 text-xs";
  * 和 24px 的 antd 控件同排时它会高出一截，四个框顶不齐、底也顶不齐。
  * 变体选择器的优先级高于普通工具类，所以这里必须带 `!`。
  */
-const ROW_PICKER = "h-6! rounded-[3px]! bg-card! px-1.5 shadow-none! text-xs";
+export const ROW_PICKER = "h-6! rounded-[3px]! bg-card! px-1.5 shadow-none! text-xs";
 
 /**
  * 比例 / 张数 / 分辨率三个字段本体，不带外层网格。
@@ -29,54 +29,52 @@ const ROW_PICKER = "h-6! rounded-[3px]! bg-card! px-1.5 shadow-none! text-xs";
  * 产品图模式是 3 列一行（模型在下面单独一块），文生图/图生图要按画布的做法
  * 四个字段一路排开，模型就是第四格。片段让两种列数共用同一份字段实现。
  */
-function SizeFields({ config }: { config: AiConfig }) {
+export function SizeFields({ config, entry }: { config: AiConfig; entry: StudioEntry }) {
     const { t } = useTranslation();
 
-    const ratio = useEcomStudioStore((state) => state.ratio);
-    const scale = useEcomStudioStore((state) => state.scale);
-    const count = useEcomStudioStore((state) => state.count);
-    const model = useEcomStudioStore((state) => state.model);
+    const { ratio, scale, count, model } = useEcomStudioStore((state) => state.outputByEntry[entry]);
     const setRatio = useEcomStudioStore((state) => state.setRatio);
     const setScale = useEcomStudioStore((state) => state.setScale);
     const setCount = useEcomStudioStore((state) => state.setCount);
 
     const activeModel = model || config.model || config.imageModel;
+    const activeApiFormat = resolveModelChannel(config, activeModel).apiFormat;
 
     // 比例取模型能接受的档位；分辨率下拉直接给出最终会请求的像素，换比例时数字跟着变
     const ratioOptions = useMemo(
         () =>
-            mediaRatioOptionsForModel(activeModel, config.apiFormat)
+            mediaRatioOptionsForModel(activeModel, activeApiFormat)
                 .filter((item) => item.value !== "auto")
                 .map((item) => ({ value: item.value, label: item.value })),
-        [activeModel, config.apiFormat],
+        [activeApiFormat, activeModel],
     );
     const scaleOptions = useMemo(() => {
-        const values = mediaScaleOptionsForModel(activeModel, config.apiFormat).filter((item) => item !== "auto") as string[];
+        const values = mediaScaleOptionsForModel(activeModel, activeApiFormat).filter((item) => item !== "auto") as string[];
         // 历史存下来的档位在当前模型上不可用时仍然显示出来，避免下拉空着
         const list = values.includes(scale) ? values : [scale, ...values];
         return list.map((value) => ({
             value,
             // 下拉项写清像素；触发框位置只够放档位，所以另给一个短标签
-            label: `${value.toUpperCase()} · ${pixelLabel(value, ratio, activeModel, config.apiFormat)}`,
+            label: `${value.toUpperCase()} · ${pixelLabel(value, ratio, activeModel, activeApiFormat)}`,
             short: value.toUpperCase(),
         }));
-    }, [activeModel, config.apiFormat, ratio, scale]);
+    }, [activeApiFormat, activeModel, ratio, scale]);
 
     return (
         <>
             <label className="min-w-0">
                 <span className={FIELD_LABEL}>{t("studio.settings.ratio")}</span>
-                <Select size="small" className="w-full" value={ratio} onChange={setRatio} options={ratioOptions} />
+                <Select size="small" className="w-full" value={ratio} onChange={(value) => setRatio(value, entry)} options={ratioOptions} />
             </label>
             <label className="min-w-0">
                 <span className={FIELD_LABEL}>{t("studio.settings.count")}</span>
                 {/* antd InputNumber 自带 90px 宽度，不加 ! 会被它压回 90px 并挤到「分辨率」上 */}
-                <InputNumber size="small" className="!w-full" min={1} max={4} value={count} onChange={(value) => setCount(Number(value) || 1)} />
+                <InputNumber size="small" className="!w-full" min={1} max={4} value={count} onChange={(value) => setCount(Number(value) || 1, entry)} />
             </label>
             <label className="min-w-0">
                 <span className={FIELD_LABEL}>{t("studio.settings.resolution")}</span>
-                <Tooltip title={pixelLabel(scale, ratio, activeModel, config.apiFormat)} mouseEnterDelay={0.5}>
-                    <Select size="small" className="w-full" value={scale} onChange={setScale} options={scaleOptions} popupMatchSelectWidth={false} optionLabelProp="short" />
+                <Tooltip title={pixelLabel(scale, ratio, activeModel, activeApiFormat)} mouseEnterDelay={0.5}>
+                    <Select size="small" className="w-full" value={scale} onChange={(value) => setScale(value, entry)} options={scaleOptions} popupMatchSelectWidth={false} optionLabelProp="short" />
                 </Tooltip>
             </label>
         </>
@@ -89,10 +87,10 @@ function SizeFields({ config }: { config: AiConfig }) {
  * 单独拆出来，是因为产品图模式把它们插在机位与构图之间，顺序与拆分前逐字一致，
  * 模型仍由 StudioSettings 在下面单独给一块（那里标签行还要放「高级」）。
  */
-export function OutputSizeFields({ config }: { config: AiConfig }) {
+export function OutputSizeFields({ config, entry = "product" }: { config: AiConfig; entry?: StudioEntry }) {
     return (
         <div className="grid grid-cols-3 gap-1.5">
-            <SizeFields config={config} />
+            <SizeFields config={config} entry={entry} />
         </div>
     );
 }
@@ -147,7 +145,7 @@ export function OutputModelField({
 export function OutputSettings({ config, onModelChange }: { config: AiConfig; onModelChange: (model: string) => void }) {
     const { t } = useTranslation();
     const { message } = App.useApp();
-    const model = useEcomStudioStore((state) => state.model);
+    const model = useEcomStudioStore((state) => state.outputByEntry.free.model);
     const transparentBackground = useEcomStudioStore((state) => state.transparentBackground);
     const setTransparentBackground = useEcomStudioStore((state) => state.setTransparentBackground);
     const entry = useEcomStudioStore((state) => state.entry);
@@ -192,7 +190,7 @@ export function OutputSettings({ config, onModelChange }: { config: AiConfig; on
     return (
         <>
             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-[4.5rem_3.5rem_4.5rem_minmax(0,1fr)]">
-                <SizeFields config={config} />
+                <SizeFields config={config} entry="free" />
                 <div className="col-span-3 min-w-0 sm:col-span-1">
                     {/* 行高钉死 16px：开关与旁边的标签同高，整行的基线才和比例/张数/分辨率齐平（否则模型框会被顶低 4px） */}
                     <div className="mb-1 flex h-4 items-center justify-between gap-2">

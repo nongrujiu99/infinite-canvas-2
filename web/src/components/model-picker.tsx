@@ -7,6 +7,14 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { cn } from "@/lib/utils";
 import { decodeChannelModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 
+export type SecondaryModelPicker = {
+ primaryLabel: string;
+ label: string;
+ capability: ModelCapability;
+ value?: string;
+ onChange: (model: string) => void;
+};
+
 type ModelPickerProps = {
  config: AiConfig;
  value?: string;
@@ -19,6 +27,12 @@ type ModelPickerProps = {
  contained?: boolean;
  optionFilter?: (model: string) => boolean;
  ariaLabel?: string;
+ /** 合并第二组模型（如产品图的生图模型 + 识别模型）：在同一个浮层顶部切 Tab 选择。 */
+ secondary?: SecondaryModelPicker;
+ open?: boolean;
+ onOpenChange?: (open: boolean) => void;
+ activeTab?: "primary" | "secondary";
+ onActiveTabChange?: (tab: "primary" | "secondary") => void;
 };
 
 const FAVORITES_KEY = "infinite-canvas:model-favorites:v1";
@@ -26,16 +40,33 @@ const RECENTS_KEY = "infinite-canvas:model-recents:v1";
 type RecentModel = { model: string; count: number; lastUsed: number };
 type ModelView = "favorites" | "recent" | "all";
 
-export function ModelPicker({ config, value, onChange, capability, className, fullWidth = false, placeholder, onMissingConfig, contained = false, optionFilter, ariaLabel }: ModelPickerProps) {
+export function ModelPicker({ config, value, onChange, capability, className, fullWidth = false, placeholder, onMissingConfig, contained = false, optionFilter, ariaLabel, secondary, open: controlledOpen, onOpenChange: controlledOnOpenChange, activeTab: controlledTab, onActiveTabChange }: ModelPickerProps) {
  const { t } = useTranslation();
  const pickerId = useId();
- const [open, setOpen] = useState(false);
+ const [internalOpen, setInternalOpen] = useState(false);
+ const [internalTab, setInternalTab] = useState<"primary" | "secondary">("primary");
+ const open = controlledOpen ?? internalOpen;
+ const setOpen = (next: boolean) => {
+  if (controlledOpen === undefined) setInternalOpen(next);
+  controlledOnOpenChange?.(next);
+ };
+ const tab = secondary ? (controlledTab ?? internalTab) : "primary";
+ const setTab = (next: "primary" | "secondary") => {
+  if (controlledTab === undefined) setInternalTab(next);
+  onActiveTabChange?.(next);
+  setQuery("");
+ };
+ const isSecondary = Boolean(secondary && tab === "secondary");
+ const activeCapability = isSecondary ? secondary!.capability : capability;
+ const activeValue = (isSecondary ? secondary!.value : value) || "";
+ const activeOnChange = isSecondary ? secondary!.onChange : onChange;
+
  const [query, setQuery] = useState("");
  const [view, setView] = useState<ModelView>("all");
  const [favorites, setFavorites] = useState<string[]>(() => readLocalList(FAVORITES_KEY));
  const [recents, setRecents] = useState<RecentModel[]>(() => readRecentModels());
- const baseOptions = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability)].filter((model): model is string => Boolean(model)))), [capability, config, value]);
- const options = optionFilter ? baseOptions.filter(optionFilter) : baseOptions;
+ const baseOptions = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !activeCapability ? [activeValue] : []), ...selectableModelsByCapability(config, activeCapability)].filter((model): model is string => Boolean(model)))), [activeCapability, activeValue, config]);
+ const options = !isSecondary && optionFilter ? baseOptions.filter(optionFilter) : baseOptions;
  const filteredOptions = useMemo(() => {
  const normalized = query.trim().toLowerCase();
  return normalized ? options.filter((model) => `${model} ${modelOptionLabel(config, model)}`.toLowerCase().includes(normalized)) : options;
@@ -43,9 +74,9 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
  const favoriteOptions = filteredOptions.filter((model) => favorites.includes(model));
  const recentOptions = recents.map((item) => item.model).filter((model) => filteredOptions.includes(model));
  const visibleOptions = view === "favorites" ? favoriteOptions : view === "recent" ? recentOptions : filteredOptions;
- const current = value || "";
+ const primaryCurrent = value || "";
  const pickerPlaceholder = placeholder || t("settingsPanels.model.select");
- const currentMeta = modelOptionMeta(config, current);
+ const currentMeta = modelOptionMeta(config, primaryCurrent);
 
  useEffect(() => {
  const closeOtherPicker = (event: Event) => {
@@ -58,7 +89,7 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
  return (
  <Select
  open={open}
- value={current}
+ value={activeValue}
  onOpenChange={(nextOpen) => {
  if (nextOpen && !options.length && config.channelMode === "local") onMissingConfig?.();
  if (nextOpen) window.dispatchEvent(new CustomEvent("model-picker-open", { detail: pickerId }));
@@ -69,7 +100,7 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
  const next = recordRecentModel(recents, model);
  setRecents(next);
  localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
- onChange(model);
+ activeOnChange(model);
  }}
  >
  <SelectTrigger
@@ -81,12 +112,12 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
  )}
  onMouseDown={(event) => event.stopPropagation()}
  onPointerDown={(event) => event.stopPropagation()}
- title={current ? modelOptionLabel(config, current) : pickerPlaceholder}
+ title={primaryCurrent ? modelOptionLabel(config, primaryCurrent) : pickerPlaceholder}
  aria-label={ariaLabel}
  >
- <ModelIcon model={current} />
+ <ModelIcon model={primaryCurrent} />
  <span className="canvas-model-picker-text flex min-w-0 flex-1 items-baseline gap-1.5 text-left">
- <span className="min-w-0 flex-1 truncate font-medium">{current ? currentMeta.name : pickerPlaceholder}</span>
+ <span className="min-w-0 flex-1 truncate font-medium">{primaryCurrent ? currentMeta.name : pickerPlaceholder}</span>
  {currentMeta.channel ? <span className="max-w-[38%] shrink-0 truncate text-xs text-muted-foreground">· {currentMeta.channel}</span> : null}
  </span>
  </SelectTrigger>
@@ -103,6 +134,30 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
  onPointerDown={(event) => event.stopPropagation()}
  onMouseDown={(event) => event.stopPropagation()}
  header={<div className="m-2 mb-1.5 space-y-1.5" onPointerDown={(event) => event.stopPropagation()}>
+ {secondary ? (
+ <div className="grid h-8 grid-cols-2 rounded-lg border border-border/60 bg-muted/40 p-0.5" role="tablist">
+ {([["primary", secondary.primaryLabel], ["secondary", secondary.label]] as const).map(([key, label]) => (
+ <button
+ key={key}
+ type="button"
+ role="tab"
+ aria-selected={tab === key}
+ className={cn(
+ "rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none",
+ tab === key ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+ )}
+ onPointerDown={(event) => event.preventDefault()}
+ onClick={(event) => {
+ event.preventDefault();
+ event.stopPropagation();
+ setTab(key);
+ }}
+ >
+ {label}
+ </button>
+ ))}
+ </div>
+ ) : null}
  <div className="flex h-10 items-center gap-2 rounded-xl border bg-transparent px-2.5">
  <Search className="size-4 text-muted-foreground" />
  <input value={query} autoFocus placeholder={t("settingsPanels.model.search")} className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.stopPropagation()} />
@@ -116,11 +171,11 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
  {visibleOptions.length ? (
  <SelectGroup>
  {view === "recent" ? <SelectLabel className="flex items-center justify-end px-2 pb-1 pt-1"><button type="button" className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground" onPointerDown={(event) => event.preventDefault()} onClick={(event) => { event.preventDefault(); event.stopPropagation(); setRecents([]); localStorage.removeItem(RECENTS_KEY); }}><Trash2 className="size-3" />{t("settingsPanels.model.clearRecent")}</button></SelectLabel> : null}
- {visibleOptions.map((model) => <ModelItem key={`${view}:${model}`} config={config} model={model} favorite={favorites.includes(model)} onToggleFavorite={() => toggleFavorite(model, favorites, setFavorites)} onRemoveRecent={view === "recent" ? () => { const next = recents.filter((item) => item.model !== model); setRecents(next); localStorage.setItem(RECENTS_KEY, JSON.stringify(next)); } : undefined} />)}
+ {visibleOptions.map((model) => <ModelItem key={`${tab}:${view}:${model}`} config={config} model={model} favorite={favorites.includes(model)} onToggleFavorite={() => toggleFavorite(model, favorites, setFavorites)} onRemoveRecent={view === "recent" ? () => { const next = recents.filter((item) => item.model !== model); setRecents(next); localStorage.setItem(RECENTS_KEY, JSON.stringify(next)); } : undefined} />)}
  </SelectGroup>
  ) : (
  <SelectItem value="__empty__" disabled>
- {query ? t("settingsPanels.model.noSearchResults") : view === "favorites" ? t("settingsPanels.model.noFavorites") : view === "recent" ? t("settingsPanels.model.noRecent") : emptyModelLabel(config, capability)}
+ {query ? t("settingsPanels.model.noSearchResults") : view === "favorites" ? t("settingsPanels.model.noFavorites") : view === "recent" ? t("settingsPanels.model.noRecent") : emptyModelLabel(config, activeCapability)}
  </SelectItem>
  )}
  </SelectContent>

@@ -10,7 +10,7 @@ import { boxFromScale } from "@/lib/ecom/framing";
 import { ECOM_EXTRA_PROMPT_MAX } from "@/lib/ecom/prompt-builder";
 import { moveItemTo, remapImageReferenceLabels, renumberImageReferenceLabels } from "@/lib/image-reference-prompt";
 import { localForageStorage } from "@/lib/localforage-storage";
-import { resolveImageUrl } from "@/services/image-storage";
+import { collectImageStorageKeys, resolveImageUrl } from "@/services/image-storage";
 import type { EcomAnglePolicy, EcomProductAnalysis, EcomReferenceDigest, EcomReferenceMode, EcomSubjectAnchor, EcomSubjectBox, EcomSubjectScale } from "@/types/ecom";
 import type { ReferenceImage } from "@/types/image";
 
@@ -79,6 +79,29 @@ export type StudioResult = {
     createdAt: string;
 };
 
+/** 每个入口各自独立的输出参数（比例 / 分辨率 / 张数 / 模型），互不影响。 */
+export type StudioOutputParams = {
+    ratio: string;
+    scale: string;
+    count: number;
+    model: string;
+};
+
+/** 每个入口各自独立的生成任务状态，支持产品图与自由生图同时生成并共用结果墙。 */
+export type StudioRunState = {
+    generating: boolean;
+    /** 本次生成开始时的张数与比例快照，生成中改设置不改变骨架卡。 */
+    pendingCount: number;
+    pendingRatio: string;
+    /** 本批已落库的结果 ID；用 ID 追踪，双入口并发出图或中途删图都不会错位。 */
+    deliveredIds: string[];
+    startedAt: number;
+    error?: string;
+    /** 非阻断性的结果提示（例如部分失败、透明底未生效），归属到对应入口。 */
+    notice?: string;
+    lastEndpoint?: string;
+};
+
 type AnalysisStatus = "idle" | "analyzing" | "done" | "failed";
 
 type EcomStudioStore = {
@@ -132,9 +155,8 @@ type EcomStudioStore = {
      */
     extraPrompt: string;
 
-    ratio: string;
-    scale: string;
-    count: number;
+    /** 两个入口各自的输出参数（比例 / 分辨率 / 张数 / 模型），互不影响。 */
+    outputByEntry: Record<StudioEntry, StudioOutputParams>;
     /** 产品在成片里的占比档位；auto 表示跟随风格，不写构图块。 */
     subjectScale: EcomSubjectScale;
     /** 产品在成片里的落点；center 为默认，不干预。 */
@@ -168,28 +190,14 @@ type EcomStudioStore = {
      * 所以改写方的顺序是「先写正文、再挂还原点」，见 `setPrompt`。
      */
     promptUndo?: StudioPromptUndo;
-    model: string;
-    /** 识别（看图拆解）用的多模态模型，空表示按 text 能力自动取。 */
+    /** 识别（看图拆解）用的多模态模型（仅产品图使用），空表示按 text 能力自动取。 */
     visionModel: string;
 
     results: StudioResult[];
     /** 刷新后结果图地址是否已经尝试还原完毕。用来区分「还在还原」和「本地副本真的没了」。 */
     resultsReady: boolean;
-    generating: boolean;
-    /**
-     * 本次生成开始时的张数与比例快照。
-     * 生成中用户仍可能改这两个值，而请求早已按旧值发出；骨架卡必须跟着快照走，
-     * 否则「改张数 → 立刻多出几张骨架」会与正在跑的任务对不上。
-     */
-    pendingCount: number;
-    pendingRatio: string;
-    /** 这一批已经落库几张。骨架卡按它逐个让位，结果上限截断或中途删除都不会算错。 */
-    pendingDelivered: number;
-    generateError?: string;
-    /** 非阻断性的结果提示（例如「4 张里有 1 张没出来」），下一次生成开始时清空。 */
-    generateNotice?: string;
-    /** 上次成功出图实际命中的端点，用来告诉用户这个模型到底走的哪条通道。 */
-    lastEndpoint?: string;
+    /** 两个入口各自的生成任务状态，支持同时生成。 */
+    runs: Record<StudioEntry, StudioRunState>;
 
     setProduct: (image?: ReferenceImage) => void;
     setAnalysis: (analysis: EcomProductAnalysis | undefined) => void;
@@ -223,9 +231,9 @@ type EcomStudioStore = {
     moveEditInput: (from: number, to: number) => void;
     removeEditInput: (id: string) => void;
 
-    setRatio: (ratio: string) => void;
-    setScale: (scale: string) => void;
-    setCount: (count: number) => void;
+    setRatio: (ratio: string, entry?: StudioEntry) => void;
+    setScale: (scale: string, entry?: StudioEntry) => void;
+    setCount: (count: number, entry?: StudioEntry) => void;
     setSubjectScale: (scale: EcomSubjectScale) => void;
     setSubjectAnchor: (anchor: EcomSubjectAnchor) => void;
     setSubjectBox: (box: EcomSubjectBox | null) => void;
@@ -235,23 +243,65 @@ type EcomStudioStore = {
     setTransparentBackground: (value: boolean) => void;
     setPrompt: (text: string) => void;
     setPromptUndo: (value?: StudioPromptUndo) => void;
-    setModel: (model: string) => void;
+    setModel: (model: string, entry?: StudioEntry) => void;
     setVisionModel: (model: string) => void;
 
     addResults: (results: StudioResult[]) => void;
+    /** 某入口落库一张新图：同步写入共用结果墙与该入口的本批已交付记录。 */
+    deliverResult: (entry: StudioEntry, result: StudioResult) => void;
     removeResult: (id: string) => void;
     clearResults: () => void;
-    setGenerating: (value: boolean) => void;
-    /** 这一批又落库了一张，骨架卡据此减一。 */
-    markDelivered: () => void;
-    setGenerateError: (error?: string) => void;
-    setGenerateNotice: (notice?: string) => void;
-    setLastEndpoint: (endpoint?: string) => void;
+    beginRun: (entry: StudioEntry, snapshot: { count: number; ratio: string }) => void;
+    endRun: (entry: StudioEntry) => void;
+    setRunError: (entry: StudioEntry, error?: string) => void;
+    setRunNotice: (entry: StudioEntry, notice?: string) => void;
+    setRunEndpoint: (entry: StudioEntry, endpoint?: string) => void;
+    /** 更新单条结果的 dataUrl（如图片失效自愈后回写）。 */
+    updateResultUrl: (id: string, dataUrl: string) => void;
     reset: () => void;
 };
 
+const ECOM_STUDIO_STORE_KEY = "ecom-studio-settings";
+
 /** rehydrate 完成前一律不写盘：否则页面初始化时的 set 会把上次会话的数据覆盖成默认值。 */
 let hydrated = false;
+
+/** 按入口隔离的模块级取消句柄：支持双入口同时生成，页面切换卸载后仍能精准取消指定入口。 */
+const activeGenerateControllers: Partial<Record<StudioEntry, AbortController>> = {};
+
+export function beginStudioGenerate(entry: StudioEntry) {
+    activeGenerateControllers[entry]?.abort();
+    const controller = new AbortController();
+    activeGenerateControllers[entry] = controller;
+    return controller;
+}
+
+export function finishStudioGenerate(entry: StudioEntry, controller: AbortController) {
+    if (activeGenerateControllers[entry] === controller) delete activeGenerateControllers[entry];
+}
+
+export function cancelStudioGenerate(entry: StudioEntry) {
+    activeGenerateControllers[entry]?.abort();
+}
+
+const DEFAULT_OUTPUT_PARAMS: StudioOutputParams = {
+    ratio: "1:1",
+    scale: "2k",
+    count: 1,
+    model: "",
+};
+
+function createEmptyRun(): StudioRunState {
+    return { generating: false, pendingCount: 0, pendingRatio: "", deliveredIds: [], startedAt: 0 };
+}
+
+function createInitialRuns(): Record<StudioEntry, StudioRunState> {
+    return { product: createEmptyRun(), free: createEmptyRun() };
+}
+
+function createInitialOutputs(): Record<StudioEntry, StudioOutputParams> {
+    return { product: { ...DEFAULT_OUTPUT_PARAMS }, free: { ...DEFAULT_OUTPUT_PARAMS } };
+}
 
 const PREFERENCE_DEFAULTS = {
     /** -1 表示按产品机身明暗自动挑反差最大的一套。 */
@@ -259,9 +309,7 @@ const PREFERENCE_DEFAULTS = {
     styleId: ECOM_DEFAULT_STYLE_ID,
     entry: "product" as StudioEntry,
     anglePolicy: "keep" as EcomAnglePolicy,
-    ratio: "1:1",
-    scale: "2k",
-    count: 1,
+    outputByEntry: createInitialOutputs(),
     // 构图默认不干预：提示词与旧版逐字一致，用户想调时再动
     subjectScale: "auto" as EcomSubjectScale,
     subjectAnchor: "center" as EcomSubjectAnchor,
@@ -270,7 +318,6 @@ const PREFERENCE_DEFAULTS = {
     showRiser: false,
     transparentBackground: false,
     prompt: "",
-    model: "",
     visionModel: "",
 };
 
@@ -283,10 +330,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             editInputs: [],
             results: [],
             resultsReady: false,
-            generating: false,
-            pendingCount: 0,
-            pendingRatio: "",
-            pendingDelivered: 0,
+            runs: createInitialRuns(),
             // 手写补充属于本次内容，不算偏好，故意不进 partialize：换产品/刷新后不会悄悄带上一段旧要求
             extraPrompt: "",
             ...PREFERENCE_DEFAULTS,
@@ -408,20 +452,48 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                     return { editInputs, prompt: renumberImageReferenceLabels(state.prompt, index, editInputs.length) };
                 }),
 
-            setRatio: (ratio) => set({ ratio }),
-            setScale: (scale) => set({ scale }),
-            setCount: (count) => set({ count: Math.max(1, Math.min(4, Math.round(count))) }),
-            // 档位只是画布上的快捷方式：落到同一个自由框上，点完还能继续拖 / 缩
+            setRatio: (ratio, target) =>
+                set((state) => {
+                    const key = target ?? state.entry;
+                    const prevRatio = state.outputByEntry[key].ratio;
+                    const nextOutput = { ...state.outputByEntry, [key]: { ...state.outputByEntry[key], ratio } };
+                    if (key !== "product" || prevRatio === ratio || !state.subjectBox || state.subjectScale === "auto") {
+                        return { outputByEntry: nextOutput };
+                    }
+                    // 仅当当前框正好对应旧比例的居中档位时，同步按新比例换算宽幅上限，避免弹窗未开时胶囊仍显示旧比例宽度
+                    const prevPreset = boxFromScale(state.subjectScale, state.subjectAnchor, prevRatio);
+                    const matchesPreset =
+                        prevPreset &&
+                        Math.abs(state.subjectBox.w - prevPreset.w) <= 0.1 &&
+                        Math.abs(state.subjectBox.cx - prevPreset.cx) <= 0.1 &&
+                        Math.abs(state.subjectBox.cy - prevPreset.cy) <= 0.1;
+                    return {
+                        outputByEntry: nextOutput,
+                        ...(matchesPreset ? { subjectBox: boxFromScale(state.subjectScale, state.subjectAnchor, ratio) } : {}),
+                    };
+                }),
+            setScale: (scale, target) =>
+                set((state) => {
+                    const key = target ?? state.entry;
+                    return { outputByEntry: { ...state.outputByEntry, [key]: { ...state.outputByEntry[key], scale } } };
+                }),
+            setCount: (count, target) =>
+                set((state) => {
+                    const key = target ?? state.entry;
+                    const clamped = Math.max(1, Math.min(4, Math.round(count)));
+                    return { outputByEntry: { ...state.outputByEntry, [key]: { ...state.outputByEntry[key], count: clamped } } };
+                }),
+            // 档位只是产品图画布上的快捷方式：按产品图自己的比例算，不受自由生图比例影响
             setSubjectScale: (subjectScale) =>
                 set((state) => ({
                     subjectScale,
                     subjectAnchor: "center",
-                    subjectBox: boxFromScale(subjectScale, "center", state.ratio),
+                    subjectBox: boxFromScale(subjectScale, "center", state.outputByEntry.product.ratio),
                 })),
             setSubjectAnchor: (subjectAnchor) =>
                 set((state) => ({
                     subjectAnchor,
-                    subjectBox: boxFromScale(state.subjectScale === "auto" ? "medium" : state.subjectScale, subjectAnchor, state.ratio),
+                    subjectBox: boxFromScale(state.subjectScale === "auto" ? "medium" : state.subjectScale, subjectAnchor, state.outputByEntry.product.ratio),
                 })),
             // 拖动 / 缩放写回精确框；落了框就不再依赖档位，摘要与提示词都看这个值
             setSubjectBox: (subjectBox) => set({ subjectBox }),
@@ -432,24 +504,90 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
             // 改正文一律作废旧的还原点；优化 / 反推自己也是先 setPrompt 再 setPromptUndo
             setPrompt: (text) => set({ prompt: text.slice(0, STUDIO_PROMPT_MAX), promptUndo: undefined }),
             setPromptUndo: (promptUndo) => set({ promptUndo }),
-            setModel: (model) => set({ model }),
+            setModel: (model, target) =>
+                set((state) => {
+                    const key = target ?? state.entry;
+                    return { outputByEntry: { ...state.outputByEntry, [key]: { ...state.outputByEntry[key], model } } };
+                }),
             setVisionModel: (visionModel) => set({ visionModel }),
 
             addResults: (results) => set((state) => ({ results: [...results, ...state.results].slice(0, 60) })),
+            deliverResult: (entry, result) =>
+                set((state) => {
+                    const run = state.runs[entry];
+                    return {
+                        results: [result, ...state.results].slice(0, 60),
+                        runs: {
+                            ...state.runs,
+                            [entry]: { ...run, deliveredIds: [result.id, ...run.deliveredIds] },
+                        },
+                    };
+                }),
             // 只删记录不删图片：「存到我的素材」用的是同一个 storageKey，图片由 cleanupUnusedImages 统一回收
-            removeResult: (id) => set((state) => ({ results: state.results.filter((item) => item.id !== id) })),
-            clearResults: () => set({ results: [] }),
-            setGenerating: (value) =>
-                set((state) =>
-                    value
-                        ? // 开始生成时冻结这次的张数与比例，生成中改设置不会让骨架卡与实际请求错位
-                          { generating: true, pendingCount: state.count, pendingRatio: state.ratio, pendingDelivered: 0 }
-                        : { generating: false },
-                ),
-            markDelivered: () => set((state) => ({ pendingDelivered: state.pendingDelivered + 1 })),
-            setGenerateError: (error) => set({ generateError: error }),
-            setGenerateNotice: (generateNotice) => set({ generateNotice }),
-            setLastEndpoint: (lastEndpoint) => set({ lastEndpoint }),
+            removeResult: (id) =>
+                set((state) => ({
+                    results: state.results.filter((item) => item.id !== id),
+                    runs: {
+                        product: { ...state.runs.product, deliveredIds: state.runs.product.deliveredIds.filter((itemId) => itemId !== id) },
+                        free: { ...state.runs.free, deliveredIds: state.runs.free.deliveredIds.filter((itemId) => itemId !== id) },
+                    },
+                })),
+            clearResults: () =>
+                set((state) => ({
+                    results: [],
+                    runs: {
+                        product: { ...state.runs.product, deliveredIds: [] },
+                        free: { ...state.runs.free, deliveredIds: [] },
+                    },
+                })),
+            beginRun: (entry, snapshot) =>
+                set((state) => ({
+                    runs: {
+                        ...state.runs,
+                        [entry]: {
+                            ...state.runs[entry],
+                            generating: true,
+                            pendingCount: snapshot.count,
+                            pendingRatio: snapshot.ratio,
+                            deliveredIds: [],
+                            startedAt: Date.now(),
+                            error: undefined,
+                            notice: undefined,
+                        },
+                    },
+                })),
+            endRun: (entry) =>
+                set((state) => ({
+                    runs: {
+                        ...state.runs,
+                        [entry]: { ...state.runs[entry], generating: false },
+                    },
+                })),
+            setRunError: (entry, error) =>
+                set((state) => ({
+                    runs: {
+                        ...state.runs,
+                        [entry]: { ...state.runs[entry], error },
+                    },
+                })),
+            setRunNotice: (entry, notice) =>
+                set((state) => ({
+                    runs: {
+                        ...state.runs,
+                        [entry]: { ...state.runs[entry], notice },
+                    },
+                })),
+            setRunEndpoint: (entry, lastEndpoint) =>
+                set((state) => ({
+                    runs: {
+                        ...state.runs,
+                        [entry]: { ...state.runs[entry], lastEndpoint },
+                    },
+                })),
+            updateResultUrl: (id, dataUrl) =>
+                set((state) => ({
+                    results: state.results.map((item) => (item.id === id ? { ...item, dataUrl } : item)),
+                })),
 
             reset: () =>
                 set({
@@ -462,12 +600,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                     references: [],
                     editInputs: [],
                     results: [],
-                    generating: false,
-                    pendingCount: 0,
-                    pendingRatio: "",
-                    pendingDelivered: 0,
-                    generateError: undefined,
-                    generateNotice: undefined,
+                    runs: createInitialRuns(),
                     targetAngle: undefined,
                     // 提示词属于本次内容，换一单就清空；输出参数与配方偏好保留
                     prompt: "",
@@ -479,7 +612,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                 }),
         }),
         {
-            name: "ecom-studio-settings",
+            name: ECOM_STUDIO_STORE_KEY,
             /*
              * localforage 是异步的，hydrate 之前页面里的 set（例如自动选中第一个风格）
              * 会把初始默认值直接写回磁盘，把上次会话的数据覆盖掉 —— 结果就是刷新后记录与偏好全没了。
@@ -500,9 +633,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                 paletteIndex: state.paletteIndex,
                 entry: state.entry,
                 anglePolicy: state.anglePolicy,
-                ratio: state.ratio,
-                scale: state.scale,
-                count: state.count,
+                outputByEntry: state.outputByEntry,
                 subjectScale: state.subjectScale,
                 subjectAnchor: state.subjectAnchor,
                 subjectBox: state.subjectBox,
@@ -510,7 +641,6 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                 showRiser: state.showRiser,
                 transparentBackground: state.transparentBackground,
                 prompt: state.prompt,
-                model: state.model,
                 visionModel: state.visionModel,
                 results: state.results.map((item) => ({ ...item, dataUrl: "" })),
             }),
@@ -518,44 +648,18 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                 hydrated = true;
                 void restoreResultUrls();
             },
-            /*
-             * v3：平台与场景整层移除，配置里不再有 platformId / sceneId / linkScene。
-             * 老存档必须把这三个字段删掉，否则界面已经不展示、磁盘里却还留着，
-             * 下次再有人读存档会以为「用户还选着某个平台」。顺带补一个默认配方：
-             * 旧存档在新版本里没有配方就出不了图。
-             * 只动这三项与 styleId，不动自建配方本体，也不动已生成的结果。
-             *
-             * v4：结果模型泛化。老结果补 mode: "product" 与 label（取原来的 styleName），
-             * 卡片从此不再依赖 styleName 一定存在；偏好里补上 mode，刷新回到上次用的模式。
-             *
-             * v5：入口从三个收成两个。偏好里的 mode（product / text / edit）换成 entry
-             * （product / free）：上次停在文生图或图生图的人都落回「自由生图」，
-             * 生成路径再由参考图数量派生。结果里各自的 mode 不动，历史卡片的标签与下载名照旧。
-             */
-            version: 5,
-            migrate: (persisted, version) => {
-                let state = (persisted ?? {}) as Record<string, unknown>;
-                if (version < 3) {
-                    const { platformId: _platformId, sceneId: _sceneId, linkScene: _linkScene, ...rest } = state;
-                    state = { ...rest, styleId: (rest.styleId as string | undefined) || ECOM_DEFAULT_STYLE_ID };
-                }
-                if (version < 4) {
-                    const results = Array.isArray(state.results)
-                        ? (state.results as Record<string, unknown>[]).map((item) => ({
-                              ...item,
-                              mode: item.mode ?? "product",
-                              // 老结果只有 styleName；两者都没有时留空串，界面按空标题处理也不会崩
-                              label: item.label ?? item.styleName ?? "",
-                          }))
-                        : state.results;
-                    state = { ...state, mode: state.mode ?? "product", results };
-                }
-                if (version < 5) {
-                    // 先读旧的 mode 再把它摘掉：留着会让下次 rehydrate 又把 entry 算错
-                    const { mode: legacyMode, ...rest } = state;
-                    state = { ...rest, entry: legacyMode === "product" || !legacyMode ? "product" : "free" };
-                }
-                return state as typeof state;
+            version: 6,
+            merge: (persisted, current) => {
+                const raw = (persisted ?? {}) as Partial<EcomStudioStore>;
+                return {
+                    ...current,
+                    ...raw,
+                    outputByEntry: {
+                        product: { ...DEFAULT_OUTPUT_PARAMS, ...raw.outputByEntry?.product },
+                        free: { ...DEFAULT_OUTPUT_PARAMS, ...raw.outputByEntry?.free },
+                    },
+                    runs: current.runs,
+                };
             },
         },
     ),
@@ -568,8 +672,35 @@ async function restoreResultUrls() {
         useEcomStudioStore.setState({ resultsReady: true });
         return;
     }
-    const restored = await Promise.all(current.map(async (item) => (item.storageKey ? { ...item, dataUrl: await resolveImageUrl(item.storageKey, item.dataUrl) } : item)));
-    useEcomStudioStore.setState({ results: restored, resultsReady: true });
+    const entries = await Promise.all(
+        current.map(async (item): Promise<[string, string]> => [item.id, item.storageKey ? await resolveImageUrl(item.storageKey, item.dataUrl) : item.dataUrl]),
+    );
+    const urlById = new Map(entries);
+    // 按当前最新 results 合并，避免还原期间用户删除 / 清空 / 新增的结果被旧快照覆盖
+    useEcomStudioStore.setState((state) => ({
+        results: state.results.map((item) => {
+            if (item.dataUrl) return item;
+            const resolved = urlById.get(item.id);
+            return resolved ? { ...item, dataUrl: resolved } : item;
+        }),
+        resultsReady: true,
+    }));
+}
+
+/**
+ * 直接从磁盘读取图像工作台持久化结果里引用的图片 storageKey。
+ * 刷新后用户在画布或素材库执行删除触发 cleanupUnusedImages 时，本 store 可能尚未完成异步 rehydrate，
+ * 直接读内存会拿到空 results 而把历史生成图全部误删。
+ */
+export async function persistentStudioStorageKeys(): Promise<Set<string>> {
+    try {
+        const raw = await localForageStorage.getItem(ECOM_STUDIO_STORE_KEY);
+        if (!raw) return new Set<string>();
+        const parsed = JSON.parse(raw) as { state?: { results?: StudioResult[] } };
+        return collectImageStorageKeys(parsed.state?.results);
+    } catch {
+        return new Set<string>();
+    }
 }
 /** 当前生成路径：产品图固定 product；自由生图按有没有参考图分成 text / edit。 */
 export function studioModeOf(entry: StudioEntry, imageCount: number): StudioMode {

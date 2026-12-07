@@ -152,6 +152,21 @@ function openSpacePhrase(cx: number, cy: number) {
     return "evenly on all sides";
 }
 
+/** 四边留白描述产品偏置与空余空间方向，比只看中心点更能捕捉「偏左/贴底」的视觉位置。 */
+function marginPlacementSummary(left: number, right: number, top: number, bottom: number) {
+    const hDiff = right - left; // 正数 = 偏左，负数 = 偏右
+    const vDiff = top - bottom; // 正数 = 偏下，负数 = 偏上
+    const hPos = hDiff >= 6 ? "left of centre" : hDiff <= -6 ? "right of centre" : "centred horizontally";
+    const vPos = vDiff >= 6 ? (bottom <= 10 ? "low near the bottom edge" : "in the lower area") : vDiff <= -6 ? (top <= 10 ? "high near the top edge" : "in the upper area") : "centred vertically";
+    const openDirs: string[] = [];
+    if (vDiff >= 6) openDirs.push("above");
+    else if (vDiff <= -6) openDirs.push("below");
+    if (hDiff >= 6) openDirs.push("to the right");
+    else if (hDiff <= -6) openDirs.push("to the left");
+    const open = openDirs.length ? `with most open space ${openDirs.join(" and ")}` : "with balanced space around it";
+    return `${vPos}, ${hPos}, ${open}`;
+}
+
 /**
  * 拼 `[Framing]` 段。三条路径：
  * 1. 有自由框 → 精确百分比；
@@ -163,6 +178,7 @@ export function buildFramingBlock({
     scale,
     anchor,
     box,
+    frameRect,
     noun = "the product",
     locked = false,
     imageLabel = "the product image",
@@ -171,6 +187,8 @@ export function buildFramingBlock({
     scale: EcomSubjectScale;
     anchor: EcomSubjectAnchor;
     box?: EcomSubjectBox | null;
+    /** 合成画布算出的精确四边百分比；有时一并给出上下左右留白，位置锚定更准。 */
+    frameRect?: { left: number; top: number; width: number; height: number } | null;
     noun?: string;
     /** 输入图已经按框合成过：此时不再「请求」布局，而是「锁定」布局。 */
     locked?: boolean;
@@ -182,25 +200,38 @@ export function buildFramingBlock({
 
     if (normalized && locked) {
         const { cx, cy, w } = normalized;
+        const widthPct = frameRect ? frameRect.width : Math.round(w);
+        const leftMargin = frameRect ? frameRect.left : Math.max(0, Math.round(cx - w / 2));
+        const rightMargin = frameRect ? Math.max(0, 100 - frameRect.left - frameRect.width) : Math.max(0, Math.round(100 - cx - w / 2));
+        const topMargin = frameRect?.top;
+        const bottomMargin = frameRect ? Math.max(0, 100 - frameRect.top - frameRect.height) : undefined;
+        const hasVertical = typeof topMargin === "number" && typeof bottomMargin === "number";
+        const spanText = hasVertical
+            ? `occupies ${widthPct}% of the frame width and ${frameRect.height}% of the frame height (left margin ~${leftMargin}%, right margin ~${rightMargin}%, top margin ~${topMargin}%, bottom margin ~${bottomMargin}% — ${marginPlacementSummary(leftMargin, rightMargin, topMargin, bottomMargin)})`
+            : `occupies about ${widthPct}% of the frame width (leaving roughly ${leftMargin}% margin on the left and ${rightMargin}% on the right), with its centre ${Math.round(cx)}% from the left edge and ${Math.round(cy)}% from the top edge — ${placementPhrase(cx, cy)}`;
+        const tightShot = widthPct >= 65;
         return [
             "[Framing]",
-            `The frame is already fixed inside ${imageLabel}: it is ${ratio}, ${orientationOf(aspect)}, and in it ${noun} occupies about ${Math.round(w)}% of the frame width, with its centre ${Math.round(cx)}% from the left edge and ${Math.round(cy)}% from the top edge — ${placementPhrase(cx, cy)}.`,
-            `Reproduce that layout exactly: same position, same size, same proportions, same crop. Do not move ${noun}, do not re-centre it, do not zoom in or out, and do not re-frame the shot for a better composition. If the new background needs room, give it room in the empty area — never at the expense of ${noun}'s position or size.`,
-            `The flat white area around ${noun} is placeholder canvas, not a background. Replace every pixel of it — including the strip directly under and beside ${noun} — with the surface, props and lighting described below, and make the light wrap onto ${noun} from the side the scene says it comes from.`,
-            `This layout outranks any composition, negative-space, product-scale or crop wording elsewhere in this brief; where they disagree, keep the layout of ${imageLabel}.`,
+            `The frame is already fixed inside ${imageLabel}: it is ${ratio}, ${orientationOf(aspect)}, and in it ${noun} ${spanText}.`,
+            `Treat ${imageLabel} as an in-place background replacement canvas and reproduce that exact pixel-level placement and scale: same width (${widthPct}%), same margins on all four sides, same crop. Do NOT shrink ${noun}, do NOT move or re-centre it, do NOT lift it away from the bottom edge, and do NOT zoom out to show more tabletop, props or a full riser.${tightShot ? ` This is a tight hero close-up: keep ${noun} large at ${widthPct}% width and let background props stay cropped and softly out of focus around the narrow edges.` : ` Fit the new scene, props and any riser strictly inside the remaining open area (cropping props or riser edges at the frame border whenever needed) — never at the expense of ${noun}'s locked size or position.`}`,
+            `The empty white area outside ${noun} is placeholder canvas, not a background. Replace every pixel of it — including the strip directly under and beside ${noun} — with the surface, props and lighting described below, and make the light wrap naturally onto ${noun} from the side the scene says it comes from.`,
+            `This layout is mandatory and outranks any composition, scale, riser-size, negative-space or crop wording elsewhere in this brief; where they disagree, keep the exact pixel layout of ${imageLabel}.`,
         ].join("\n");
     }
 
     if (normalized) {
         const { cx, cy, w } = normalized;
+        const leftMargin = Math.max(0, Math.round(cx - w / 2));
+        const rightMargin = Math.max(0, Math.round(100 - cx - w / 2));
+        const tightShot = w >= 65;
         return [
             "[Framing]",
             `Output frame is ${ratio}, ${orientationOf(aspect)}. ` +
-                `The bounding box of ${noun} spans about ${Math.round(w)}% of the frame width, with its centre ${Math.round(cx)}% in from the left edge and ${Math.round(cy)}% down from the top edge. ` +
+                `The bounding box of ${noun} spans about ${Math.round(w)}% of the frame width (roughly ${leftMargin}% margin on the left and ${rightMargin}% on the right), with its centre ${Math.round(cx)}% in from the left edge and ${Math.round(cy)}% down from the top edge. ` +
                 `That places it in ${placementPhrase(cx, cy)}, with the open space falling ${openSpacePhrase(cx, cy)}.`,
-            `That size is a hard constraint: do not enlarge ${noun} because it reads better bigger, and do not shrink it further. Everything outside ${noun} is real scene — surface, props, background and light falloff — never a blank border, a flat matte or leftover canvas.`,
+            `That size is a hard constraint: do not enlarge ${noun} because it reads better bigger, and do not zoom out or shrink it to show more tabletop or props.${tightShot ? ` Treat this as a tight close-up where the background and props only appear softly around the narrow margins.` : ""} Everything outside ${noun} is real scene — surface, props, background and light falloff — never a blank border, a flat matte or leftover canvas.`,
             `Keep ${noun}'s own aspect ratio: never stretch or squash it to reach that size, and never crop any part of it. If the requested size would cut a corner, shrink ${noun} slightly instead.`,
-            "This block outranks any composition, negative-space or product-scale wording elsewhere in this brief; where they disagree, follow this one.",
+            "This block outranks any composition, scale, negative-space or product-scale wording elsewhere in this brief; where they disagree, follow this one.",
         ].join("\n");
     }
 

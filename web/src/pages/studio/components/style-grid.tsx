@@ -59,24 +59,20 @@ export function StyleGrid({ categoryId, coveredFields, onOpenManager }: { catego
                 </>
             }
         >
-            <p className="mb-1.5 text-xs leading-5 text-muted-foreground">{t("studio.style.customHint")}</p>
-
             {/*
-             * 只留名字标签，不出缩略图：配方多到十几套时，一格格图把面板撑成一条长滚动，
-             * 而面板只有 254px 宽，缩略图里也看不清差别。名字 + 下方配色条已经够选，
-             * 想确认具体内容就点标题行的复制按钮看原文。
+             * 整宽 4 列网格：精简后的 4 套内置配方刚好排成干净一排，自建更多时也整齐成行。
              */}
-            <div className="flex flex-wrap gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {sorted.map((style) => {
                     const active = style.id === current?.id;
                     return (
-                        <Tooltip key={style.id} title={style.tags.join(" · ")} mouseEnterDelay={0.4}>
+                        <Tooltip key={style.id} title={style.note || style.tags.join(" · ")} mouseEnterDelay={0.4}>
                             <button
                                 type="button"
                                 onClick={() => selectStyle(style.id)}
                                 aria-pressed={active}
                                 className={cn(
-                                    "flex max-w-full items-center gap-1 rounded-lg border px-2 py-1 text-xs transition",
+                                    "flex min-w-0 items-center justify-center gap-1 rounded-lg border px-2 py-1 text-xs transition",
                                     active
                                         ? "border-primary bg-primary/10 font-medium text-primary"
                                         : "border-border text-foreground/85 hover:border-foreground/30 hover:text-foreground",
@@ -92,28 +88,38 @@ export function StyleGrid({ categoryId, coveredFields, onOpenManager }: { catego
 
             {current ? (
                 <>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs text-muted-foreground">{t("studio.style.palette")}</span>
-                        <button
-                            type="button"
-                            onClick={() => setPaletteIndex(-1)}
-                            className={cn("rounded-lg border px-2 py-1 text-xs transition", paletteIndex < 0 ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground")}
-                        >
-                            {t("studio.style.paletteAuto")}
-                        </button>
-                        {current.palettes.map((palette, index) => (
-                            <Tooltip key={palette.name} title={palette.name}>
-                                <button type="button" aria-label={palette.name} onClick={() => setPaletteIndex(index)} className={cn("flex h-6 overflow-hidden rounded-lg border transition", paletteIndex === index ? "border-primary ring-1 ring-primary/60" : "border-border/80")}>
-                                    <span className="w-3.5" style={{ background: palette.main }} />
-                                    <span className="w-2.5" style={{ background: palette.sub }} />
-                                    <span className="w-2.5" style={{ background: palette.accent }} />
-                                </button>
-                            </Tooltip>
-                        ))}
-                    </div>
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs text-muted-foreground">{t("studio.style.palette")}</span>
+                            <button
+                                type="button"
+                                onClick={() => setPaletteIndex(-1)}
+                                className={cn(
+                                    "rounded-lg border px-2 py-0.5 text-xs transition",
+                                    paletteIndex < 0 ? "border-border bg-muted font-medium text-foreground" : "border-border text-muted-foreground hover:text-foreground",
+                                )}
+                            >
+                                {t("studio.style.paletteAuto")}
+                            </button>
+                            {current.palettes.map((palette, index) => (
+                                <Tooltip key={`${index}-${palette.name}`} title={palette.name}>
+                                    <button
+                                        type="button"
+                                        aria-label={palette.name}
+                                        onClick={() => setPaletteIndex(index)}
+                                        className={cn(
+                                            "flex h-6 overflow-hidden rounded-lg border transition",
+                                            paletteIndex === index ? "border-primary ring-1 ring-primary/60" : "border-border/80",
+                                        )}
+                                    >
+                                        <span className="w-3.5" style={{ background: palette.main }} />
+                                        <span className="w-2.5" style={{ background: palette.sub }} />
+                                        <span className="w-2.5" style={{ background: palette.accent }} />
+                                    </button>
+                                </Tooltip>
+                            ))}
+                        </div>
 
-                    <div className="mt-2 flex items-center gap-2 border-t border-border/60 pt-2">
-                        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{current.tags.join(" · ")}</span>
                         <Tooltip title={showRiser ? t("studio.settings.riserOnHint") : t("studio.settings.riserOffHint")}>
                             <label className="flex shrink-0 cursor-pointer items-center gap-1.5">
                                 <span className="text-xs text-muted-foreground">{t("studio.settings.riser")}</span>
@@ -122,11 +128,6 @@ export function StyleGrid({ categoryId, coveredFields, onOpenManager }: { catego
                         </Tooltip>
                     </div>
 
-                    {/*
-                     * 提示独占一行。之前它和标签、开关挤在同一行，而这个区块只有 254px 宽：
-                     * 一整句警告是 shrink-0，压得左侧标签的 flex-1 缩到 0，整行还溢出面板。
-                     * 换行后标签与开关都回到自己的位置，警告也才读得完整。
-                     */}
                     {!showRiser && current.requiresRiser ? (
                         <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-5 text-amber-600 dark:text-amber-400">
                             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
@@ -135,8 +136,6 @@ export function StyleGrid({ categoryId, coveredFields, onOpenManager }: { catego
                     ) : null}
 
                     {covered.length ? <p className="mt-1.5 text-xs leading-5 text-amber-700/90 dark:text-amber-400/90">{t("studio.style.overriddenByReference", { fields: covered.map((field) => t(`studio.style.field.${field}`)).join("、") })}</p> : null}
-
-                    {/* 配方原文的整段内容走标题行的复制按钮，底部不再常驻入口 */}
                 </>
             ) : null}
         </StudioSection>

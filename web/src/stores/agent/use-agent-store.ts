@@ -117,3 +117,34 @@ export function activeConversationOf(state: AgentStore): AgentConversation | und
 export function conversationOf(state: AgentStore, id?: string): AgentConversation | undefined {
     return state.conversations.find((conversation) => conversation.id === id);
 }
+
+/** 从对话工作台状态里收集全部仍在使用的图片 storageKey（含生成结果与会话附件）。 */
+export function collectAgentImageKeys(state?: Partial<Pick<AgentStore, "conversations" | "results">>): Set<string> {
+    const keys = new Set<string>();
+    for (const item of state?.results || []) {
+        if (item.storageKey?.startsWith("image:")) keys.add(item.storageKey);
+    }
+    for (const conversation of state?.conversations || []) {
+        for (const msg of conversation.messages || []) {
+            for (const attachment of msg.attachments || []) {
+                if (attachment.storageKey?.startsWith("image:")) keys.add(attachment.storageKey);
+            }
+        }
+    }
+    return keys;
+}
+
+/**
+ * 直接从持久化存储里读取对话工作台引用的图片 key，避免刚刷新尚未 hydration 完时
+ * 触发素材/项目清理，把历史会话里的附件和生成结果误当孤儿删掉。
+ */
+export async function persistentAgentStorageKeys(): Promise<Set<string>> {
+    try {
+        const raw = await localForageStorage.getItem(AGENT_STORE_KEY);
+        if (!raw) return new Set<string>();
+        const parsed = JSON.parse(raw) as { state?: Partial<Pick<AgentStore, "conversations" | "results">> };
+        return collectAgentImageKeys(parsed.state);
+    } catch {
+        return new Set<string>();
+    }
+}

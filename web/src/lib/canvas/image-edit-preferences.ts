@@ -1,3 +1,4 @@
+import { mediaScaleOptionsForModel } from "@/lib/media-size";
 import { modelOptionName, resolveModelChannel, resolveModelForCapability, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 
 const lastImageEditModelKey = "infinite-canvas:last-image-edit-model";
@@ -21,11 +22,11 @@ export function saveImageEditModel(model: string) {
 }
 
 export function supportsSuperResolveScale(config: AiConfig, model: string, scale: SuperResolveScale) {
- const name = modelOptionName(model).toLowerCase();
+ if (!model) return false;
  const channel = resolveModelChannel(config, model);
  const configured = channel.models.find((item) => item.name === modelOptionName(model));
- if (configured?.script?.trim() || name.includes("gpt-image-2")) return true;
- return (name.includes("nano-banana-2") || name.includes("nano-banana-pro")) && scale !== "4k";
+ if (configured?.script?.trim()) return true;
+ return (mediaScaleOptionsForModel(model, channel.apiFormat) as readonly string[]).includes(scale);
 }
 
 /**
@@ -63,7 +64,8 @@ export function supportsImageEditModel(config: AiConfig, model: string, operatio
     if (configured?.script?.trim()) return true;
     const geminiImage = name.includes("nano-banana") || (name.includes("gemini") && name.includes("image"));
     if (operation === "superResolve") {
-        return name.includes("gpt-image-2") || name.includes("nano-banana-2") || name.includes("nano-banana-pro");
+        const canEdit = geminiImage || REFERENCE_EDIT_KEYWORDS.some((keyword) => name.includes(keyword));
+        return canEdit && supportsSuperResolveScale(config, model, "2k");
     }
     if (operation === "mask" || referenceCount > 1) {
         return geminiImage || name.includes("gpt-image") || /qwen-image-edit-(?:2509|2511|plus|multi)/.test(name) || REFERENCE_EDIT_KEYWORDS.some((keyword) => name.includes(keyword));

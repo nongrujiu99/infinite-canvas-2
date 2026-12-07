@@ -185,6 +185,7 @@ function buildAnalysisPrompt() {
         '- "avoid" must be specific to this item\'s own quirks, not generic quality words.',
         "- Count every distinct unit you can see, including identical units repeated as a set. Never merge two units into one count, and never count the backdrop, a reflection or a loose prop of the setting as a product unit.",
         "- Packaging counts only when it is the product being sold. Accessories that come in the box but are not the subject do not count.",
+        '- Judge "angle" strictly from geometry: use "high-45" whenever a large portion of the top face is clearly visible alongside the front (even if centred); use "top-down" for straight-down 90° overhead shots; use "front-eye" for straight-on eye-level with almost no top face visible; use "three-quarter" only when the camera is near eye level showing front and one side; use "low-angle" when looking upward from below mid-height.',
         '- When itemCount > 1, describe the shared material, finish, colour and structure, and name the differences between units only inside "items".',
     ].join("\n");
 }
@@ -338,7 +339,7 @@ function buildStylePrompt() {
   "scene": one English sentence on the background and the surface: their materials, colour and how empty they are,
   "riser": English noun phrase for the platform the subject stands on, or "" when the subject rests directly on the surface,
   "lighting": one English sentence on light direction, softness and colour temperature,
-  "composition": one English sentence on camera height, how much of the frame the subject fills, and where the empty space sits,
+  "composition": one English sentence on how much of the frame the subject fills and where the empty space sits (do NOT hardcode eye-level or camera height so this recipe works at any product angle),
   "keywords": 3-5 short English phrases describing the look,
   "palettes": array of 1-2 objects: { "name": 2-4 Chinese characters, "main": "#RRGGBB", "sub": "#RRGGBB", "accent": "#RRGGBB" },
   "angles": 1-3 camera angle ids from the list below,

@@ -86,7 +86,8 @@ export function CanvasNodeResizeDialog({
  [config, image, mode, model, ratio, sourceArea, sourceLongEdge],
  );
 
- const aiModelReady = Boolean(model) && supportsImageEditModel(config, model, "superResolve") && Boolean(activeTier) && supportsSuperResolveScale(config, model, activeTier!.scale);
+ const activeTierOption = tierOptions.find((item) => item.longEdge === tier) || null;
+ const aiModelReady = Boolean(image && model && activeTierOption && !activeTierOption.disabled) && supportsImageEditModel(config, model, "superResolve") && supportsSuperResolveScale(config, model, activeTierOption!.scale);
  const canConfirm = mode === "fast" ? Boolean(image && activeTier && sourceLongEdge < activeTier.longEdge) : aiModelReady;
 
  useEffect(() => {
@@ -165,8 +166,8 @@ export function CanvasNodeResizeDialog({
  options={tierOptions.map((item) => ({ label: item.display, value: item.longEdge, disabled: item.disabled }))}
  onChange={(value) => setTier(Number(value))}
  />
- {mode === "fast" && image && !canConfirm ? (
- <div className="text-xs font-medium text-[#ef4444]">{reachedMax ? t("canvas.editors.maxReached") : t("canvas.editors.targetReached")}</div>
+ {image && !canConfirm && (mode === "fast" || Boolean(model && activeTier && supportsImageEditModel(config, model, "superResolve") && supportsSuperResolveScale(config, model, activeTier.scale))) ? (
+ <div className="text-xs font-medium text-[#ef4444]">{reachedMax || (mode === "ai" && tierOptions.every((item) => item.disabled)) ? t("canvas.editors.maxReached") : t("canvas.editors.targetReached")}</div>
  ) : null}
  {mode === "ai" ? <div className="text-xs opacity-55">{t("canvas.editors.selectResolutionHint")}</div> : null}
  </div>

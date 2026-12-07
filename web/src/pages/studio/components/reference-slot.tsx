@@ -37,7 +37,7 @@ export function ReferenceSlot({ config }: { config: AiConfig }) {
     const { message } = App.useApp();
     const confirmDelete = useConfirmDelete();
     const inputRef = useRef<HTMLInputElement>(null);
-    const runningRef = useRef(new Set<string>());
+    const runningRef = useRef(new Map<string, { controller: AbortController; mode: EcomReferenceMode }>());
     const [uploading, setUploading] = useState(false);
 
     const references = useEcomStudioStore((state) => state.references);
@@ -88,31 +88,56 @@ export function ReferenceSlot({ config }: { config: AiConfig }) {
         }
     }, [addStyle, allStyles, digests, message, references, selectStyle, t]);
 
+    useEffect(
+        () => () => {
+            runningRef.current.forEach(({ controller }) => controller.abort());
+            runningRef.current.clear();
+        },
+        [],
+    );
+
     const runDigest = useCallback(
         async (item: StudioReference) => {
-            if (runningRef.current.has(item.image.id)) return;
-            runningRef.current.add(item.image.id);
+            const existing = runningRef.current.get(item.image.id);
+            if (existing) {
+                if (existing.mode === item.mode) return;
+                // 模式已切换：立即中止旧模式的拆解，避免旧结果晚到覆盖新模式
+                existing.controller.abort();
+            }
+            const controller = new AbortController();
+            runningRef.current.set(item.image.id, { controller, mode: item.mode });
             setReferenceDigest(item.image.id, { status: "analyzing", error: undefined });
             try {
-                const digest = await analyzeReference(visionConfig, item.image, item.mode);
+                const digest = await analyzeReference(visionConfig, item.image, item.mode, { signal: controller.signal });
+                if (controller.signal.aborted || runningRef.current.get(item.image.id)?.controller !== controller) return;
+                const latest = useEcomStudioStore.getState().references.find((ref) => ref.image.id === item.image.id);
+                if (!latest || latest.mode !== item.mode) return;
                 if (digest) {
                     setReferenceDigest(item.image.id, { status: "done", digest, error: undefined });
                 } else {
                     setReferenceDigest(item.image.id, { status: "failed", error: t("studio.reference.digestFailed") });
                 }
             } catch (error) {
+                if (controller.signal.aborted || runningRef.current.get(item.image.id)?.controller !== controller) return;
                 setReferenceDigest(item.image.id, { status: "failed", error: error instanceof Error ? error.message : t("studio.reference.digestFailed") });
             } finally {
-                runningRef.current.delete(item.image.id);
+                if (runningRef.current.get(item.image.id)?.controller === controller) runningRef.current.delete(item.image.id);
             }
         },
         [setReferenceDigest, t, visionConfig],
     );
 
-    // 新增或切换模式后旧结果已失效，status 回到 idle 时自动拆解
+    // 新增或切换模式后旧结果已失效，status 回到 idle 时自动拆解；被删除的参考图同步中止旧请求
     useEffect(() => {
+        const ids = new Set(references.map((item) => item.image.id));
+        runningRef.current.forEach((entry, id) => {
+            if (!ids.has(id)) {
+                entry.controller.abort();
+                runningRef.current.delete(id);
+            }
+        });
         for (const item of references) {
-            if (item.status === "idle" && !runningRef.current.has(item.image.id)) void runDigest(item);
+            if (item.status === "idle") void runDigest(item);
         }
     }, [references, runDigest]);
 
@@ -144,7 +169,6 @@ export function ReferenceSlot({ config }: { config: AiConfig }) {
 
     return (
         <StudioSection
-            index="03"
             title={t("studio.reference.title")}
             note={t("studio.reference.optional")}
             actions={

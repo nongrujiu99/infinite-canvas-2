@@ -6,7 +6,7 @@ import { normalizeScriptImages, runModelScript } from "./model-script";
 import { explainRateLimit } from "./rate-limit";
 import { nanoid } from "nanoid";
 import { dataUrlToFile } from "@/lib/image-utils";
-import { normalizeImageMimeType } from "@/lib/image-mime";
+import { normalizeImageMimeType, toImageDataUrl } from "@/lib/image-mime";
 import { buildImageReferencePromptText } from "@/lib/image-reference-prompt";
 import { imageToDataUrl } from "@/services/image-storage";
 import { adaptMediaSizeToModel, imageSizePresets, inferMediaRatio, inferMediaScale, supportsGeminiImageSize, usesAspectRatioImageParams } from "@/lib/media-size";
@@ -289,7 +289,7 @@ function resolveGeminiImageSize(quality: string, dimensions: { width: number; he
 
 function resolveImageSource(item: Record<string, unknown>, baseUrl?: string) {
     if (typeof item.b64_json === "string" && item.b64_json) {
-        return `data:image/png;base64,${item.b64_json}`;
+        return toImageDataUrl(item.b64_json);
     }
     if (typeof item.url === "string" && item.url) {
         if (/^(?:https?:|data:|blob:)/i.test(item.url) || !baseUrl) return item.url;
@@ -1423,16 +1423,19 @@ function geminiNoImageError(payload: GeminiPayload) {
 
 function parseGeminiImagePayload(payload: GeminiPayload) {
     validateGeminiPayload(payload);
-    const images =
-        payload.candidates
-            ?.flatMap((candidate) => candidate.content?.parts || [])
+    const allParts = payload.candidates?.flatMap((candidate) => candidate.content?.parts || []) || [];
+    const extract = (parts: GeminiPart[]) =>
+        parts
             .map((part) => {
                 const inlineData = part.inlineData || (part.inline_data ? { mimeType: part.inline_data.mimeType || part.inline_data.mime_type, data: part.inline_data.data } : undefined);
-                if (inlineData?.data) return `data:${inlineData.mimeType || "image/png"};base64,${inlineData.data}`;
+                if (inlineData?.data) return toImageDataUrl(inlineData.data, inlineData.mimeType || "image/png");
                 return part.fileData?.fileUri || null;
             })
             .filter((value): value is string => Boolean(value))
-            .map((dataUrl) => ({ id: nanoid(), dataUrl })) || [];
+            .map((dataUrl) => ({ id: nanoid(), dataUrl }));
+    // Gemini 3.x 思考模式可能同时返回 thought: true 草稿图和正式成图，优先取正式成图
+    const finalImages = extract(allParts.filter((part) => !part.thought));
+    const images = finalImages.length ? finalImages : extract(allParts);
     if (!images.length) throw geminiNoImageError(payload);
     return images;
 }

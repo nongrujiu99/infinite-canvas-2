@@ -2,6 +2,7 @@ import axios from "axios";
 import { nanoid } from "nanoid";
 
 import i18n from "@/i18n";
+import { normalizeBase64, normalizeImageMimeType, toImageDataUrl } from "@/lib/image-mime";
 import { imageToDataUrl } from "@/services/image-storage";
 import { buildApiUrl, resolveModelRequestConfig, withLocalProxy, type AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
@@ -145,16 +146,15 @@ function forgetEndpoint(config: AiConfig, model: string, hasReferences: boolean)
  * Gemini 系把原生端点提到第二顺位，不再浪费一次 /chat/completions。
  */
 function candidateEndpoints(config: AiConfig, model: string, hasReferences: boolean): EcomImageEndpoint[] {
-    const geminiFirst = config.apiFormat === "gemini" || config.apiFormat === "vertex";
-    const base: EcomImageEndpoint[] = geminiFirst
-        ? ["gemini", ...(hasReferences ? (["edits", "chat", "generations"] as EcomImageEndpoint[]) : (["generations", "chat"] as EcomImageEndpoint[]))]
-        : prefersGemini(model)
-          ? hasReferences
-              ? ["edits", "gemini", "chat", "generations"]
-              : ["generations", "gemini", "chat"]
-          : hasReferences
-            ? ["edits", "chat", "gemini", "generations"]
-            : ["generations", "chat", "gemini"];
+    // 官方 Gemini / Vertex 协议只走原生 generateContent，不再回退去撞不存在的 OpenAI 路径
+    if (config.apiFormat === "gemini" || config.apiFormat === "vertex") return ["gemini"];
+    const base: EcomImageEndpoint[] = prefersGemini(model)
+        ? hasReferences
+            ? ["edits", "gemini", "chat", "generations"]
+            : ["generations", "gemini", "chat"]
+        : hasReferences
+          ? ["edits", "chat", "gemini", "generations"]
+          : ["generations", "chat", "gemini"];
     const cached = cachedImageEndpoint(config, model, hasReferences);
     if (!cached || !base.includes(cached)) return base;
     return [cached, ...base.filter((item) => item !== cached)];
@@ -244,12 +244,13 @@ function normalizeImageUrl(value: unknown, baseUrl: string): string {
 function extractImageUrls(text: string): string[] {
     const found: string[] = [];
     const markdown = /!\[[^\]]*\]\(\s*([^)\s]+)\s*\)/g;
-    for (const match of text.matchAll(markdown)) found.push(match[1]);
-    const dataUrls = /data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+/gi;
-    for (const match of text.matchAll(dataUrls)) found.push(match[0].replace(/\s+/g, ""));
+    for (const match of text.matchAll(markdown)) found.push(toImageDataUrl(match[1]));
+    // 不把空白放进字符集，避免把 data URL 后面的正文单词一并吞进 base64 导致 atob 解码报错；同时支持 URL-safe 字符 - / _
+    const dataUrls = /data:image\/[a-z0-9.+-]+(?:;[^,;\s]+)*;base64,[A-Za-z0-9+/_=-]+/gi;
+    for (const match of text.matchAll(dataUrls)) found.push(toImageDataUrl(match[0]));
     const links = /https?:\/\/[^\s)"']+\.(?:png|jpe?g|webp)(?:\?[^\s)"']*)?/gi;
     for (const match of text.matchAll(links)) found.push(match[0]);
-    return found;
+    return found.filter(Boolean);
 }
 
 function collectImageNodes(value: unknown, push: (url: string) => void) {
@@ -268,8 +269,8 @@ function collectImageNodes(value: unknown, push: (url: string) => void) {
         else if (inline?.url) push(String(inline.url));
         if (typeof record.url === "string") push(record.url);
         if (typeof record.dataUrl === "string") push(record.dataUrl);
-        if (typeof record.b64_json === "string") push(`data:image/png;base64,${record.b64_json}`);
-        if (typeof record.base64 === "string") push(`data:image/png;base64,${record.base64}`);
+        if (typeof record.b64_json === "string") push(toImageDataUrl(record.b64_json));
+        if (typeof record.base64 === "string") push(toImageDataUrl(record.base64));
         if (record.images) collectImageNodes(record.images, push);
         if (record.content) collectImageNodes(record.content, push);
     }
@@ -330,37 +331,74 @@ function geminiRequestHeaders(config: AiConfig): Record<string, string> {
     return { ...authHeaders(config, "application/json"), "x-goog-api-key": config.apiKey };
 }
 
+function describeGeminiNoImage(root: Record<string, unknown>): string {
+    const errorMsg = readUpstreamMessage(root.error);
+    if (errorMsg) return errorMsg;
+    const feedback = root.promptFeedback as { blockReason?: unknown } | undefined;
+    const candidates = Array.isArray(root.candidates) ? (root.candidates as Array<Record<string, unknown>>) : [];
+    const texts: string[] = [];
+    const reasons: string[] = [];
+    if (typeof feedback?.blockReason === "string" && feedback.blockReason) reasons.push(`blockReason: ${feedback.blockReason}`);
+    for (const candidate of candidates) {
+        if (typeof candidate.finishReason === "string" && candidate.finishReason && candidate.finishReason !== "STOP") {
+            reasons.push(`finishReason: ${candidate.finishReason}`);
+        }
+        const content = candidate.content as { parts?: Array<Record<string, unknown>> } | undefined;
+        for (const part of content?.parts ?? []) {
+            if (part.thought === true) continue;
+            if (typeof part.text === "string" && part.text.trim()) texts.push(part.text.trim());
+        }
+    }
+    const textSnippet = texts.join(" ").replace(/\s+/g, " ").trim().slice(0, 160);
+    return [...new Set([...reasons, textSnippet])].filter(Boolean).join(" · ");
+}
+
 function parseGeminiImages(payload: unknown, baseUrl: string): EcomImageOutput[] {
     const root = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
     if (!root) return [];
+    const upstreamError = readUpstreamMessage(root.error);
+    if (upstreamError) throw new Error(upstreamError);
     const candidates = Array.isArray(root.candidates) ? root.candidates : [];
-    const seen = new Set<string>();
+    const finalSeen = new Set<string>();
+    const thoughtSeen = new Set<string>();
     for (const candidate of candidates) {
         const parts = (candidate as Record<string, unknown>)?.content as Record<string, unknown> | undefined;
         const list = Array.isArray(parts?.parts) ? (parts?.parts as Record<string, unknown>[]) : [];
         for (const part of list) {
+            // Gemini 3.x 思考生图会先吐 thought: true 草稿图再吐成图，优先取非思考成图，避免草稿混进结果
+            const target = part.thought === true ? thoughtSeen : finalSeen;
             const inline = (part.inlineData || part.inline_data) as Record<string, unknown> | undefined;
             const mime = typeof inline?.mimeType === "string" ? inline.mimeType : typeof inline?.mime_type === "string" ? inline.mime_type : "image/png";
             if (typeof inline?.data === "string" && inline.data) {
-                seen.add(`data:${mime};base64,${inline.data}`);
+                const url = normalizeImageUrl(toImageDataUrl(inline.data, mime), baseUrl);
+                if (url) target.add(url);
                 continue;
             }
             const file = (part.fileData || part.file_data) as Record<string, unknown> | undefined;
             const uri = typeof file?.fileUri === "string" ? file.fileUri : typeof file?.file_uri === "string" ? file.file_uri : "";
             const url = normalizeImageUrl(uri, baseUrl);
-            if (url) seen.add(url);
+            if (url) target.add(url);
         }
     }
-    return [...seen].map((dataUrl) => ({ id: nanoid(), dataUrl }));
+    const chosen = finalSeen.size ? finalSeen : thoughtSeen;
+    if (!chosen.size) {
+        const detail = describeGeminiNoImage(root);
+        if (detail) throw new Error(detail);
+    }
+    return [...chosen].map((dataUrl) => ({ id: nanoid(), dataUrl }));
 }
 
 async function requestGeminiOnce(config: AiConfig, prompt: string, references: ReferenceImage[], signal?: AbortSignal) {
     const parts: Record<string, unknown>[] = [{ text: prompt }];
     for (const image of references) {
         const dataUrl = await imageToDataUrl(image);
-        const match = dataUrl.match(/^data:([^;,]+);base64,(.+)$/s);
-        if (match) parts.push({ inlineData: { mimeType: match[1], data: match[2].replace(/\s+/g, "") } });
-        else if (dataUrl) parts.push({ fileData: { fileUri: dataUrl } });
+        const match = dataUrl.match(/^data:([^;,]*)(?:;[^,]*)*;base64,(.+)$/is);
+        if (match) {
+            const data = normalizeBase64(match[2]);
+            parts.push({ inlineData: { mimeType: normalizeImageMimeType(match[1], data), data } });
+        } else if (dataUrl) {
+            parts.push({ fileData: { fileUri: dataUrl } });
+        }
     }
     const response = await runImageRequest(
         config,

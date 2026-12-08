@@ -1,4 +1,5 @@
 import i18n from "@/i18n";
+import { decodeBase64Bytes } from "@/lib/image-mime";
 import type { ReferenceImage } from "@/types/image";
 
 export function formatBytes(bytes: number) {
@@ -65,10 +66,6 @@ export function readImageMeta(dataUrl: string) {
 export function dataUrlToFile(image: ReferenceImage) {
     const [header, content] = image.dataUrl.split(",", 2);
     const mimeType = header.match(/data:(.*?);base64/)?.[1] || image.type || "image/png";
-    const binary = atob(content || "");
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-        bytes[index] = binary.charCodeAt(index);
-    }
+    const bytes = decodeBase64Bytes(content || "");
     return new File([bytes], image.name || "reference.png", { type: mimeType });
 }

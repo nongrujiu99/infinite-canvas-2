@@ -2,6 +2,7 @@ import axios from "axios";
 import { nanoid } from "nanoid";
 
 import i18n from "@/i18n";
+import { normalizeBase64, normalizeImageMimeType } from "@/lib/image-mime";
 import { dataUrlToFile, readFileAsDataUrl } from "@/lib/image-utils";
 import { adaptVideoSecondsToModel, computeVideoSize, inferVideoRatio } from "@/lib/media-size";
 import { getMediaBlob, resolveMediaUrl, uploadMediaFile, type UploadedFile } from "@/services/file-storage";
@@ -336,8 +337,11 @@ function videoAspectRatio(size: string) {
 }
 
 function parseDataUrlInline(dataUrl: string, fallbackType = "image/png"): GeminiInlineData {
-    const match = dataUrl.match(/^data:([^;]+);base64,(.*)$/);
-    return { bytesBase64Encoded: match?.[2] || "", mimeType: match?.[1] || fallbackType };
+    const match = dataUrl.match(/^data:([^;,]*)(?:;[^,]*)*;base64,(.+)$/is);
+    if (!match) return { bytesBase64Encoded: "", mimeType: fallbackType };
+    const data = normalizeBase64(match[2]);
+    const mime = match[1]?.trim() ? (match[1].startsWith("image/") ? normalizeImageMimeType(match[1], data) : match[1].trim()) : fallbackType;
+    return { bytesBase64Encoded: data, mimeType: mime };
 }
 
 async function fileToGeminiInline(file: File): Promise<GeminiInlineData> {

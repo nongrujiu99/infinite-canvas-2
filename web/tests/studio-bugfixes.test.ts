@@ -17,6 +17,7 @@ const memoryStorage = new Map<string, string>();
 const { ECOM_STYLES } = await import("../src/constant/ecom/styles");
 const { composeFramedProduct } = await import("../src/lib/ecom/frame-compose");
 const { buildEcomPrompt } = await import("../src/lib/ecom/prompt-builder");
+const { decodeBase64Bytes, toImageDataUrl } = await import("../src/lib/image-mime");
 const { localForageStorage } = await import("../src/lib/localforage-storage");
 const { deleteAdjacentLabel } = await import("../src/pages/studio/components/prompt-mention-textarea");
 const { requestEcomImage } = await import("../src/services/api/ecom-image");
@@ -398,4 +399,77 @@ test("requestEcomImage surfaces onImage persistence failure instead of swallowin
             },
         }),
     ).rejects.toThrow("IndexedDB quota exceeded");
+});
+
+test("toImageDataUrl and decodeBase64Bytes handle URL-safe, wrapped, padded, and URL payloads without atob errors", () => {
+    // 含 URL-safe 字符（- / _）、换行空白与缺少 = 填充
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xfb, 0xff]);
+    const standard = btoa(String.fromCharCode(...pngBytes));
+    const urlSafe = standard.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const messy = `${urlSafe.slice(0, 6)}\r\n ${urlSafe.slice(6)}`;
+
+    const normalized = toImageDataUrl(messy, "image/png");
+    expect(normalized).toBe(`data:image/png;base64,${standard}`);
+    expect(Array.from(decodeBase64Bytes(normalized))).toEqual(Array.from(pngBytes));
+
+    // 中转站把完整 data URL 塞进 inlineData.data 时不再二次拼接
+    const alreadyWrapped = toImageDataUrl(`data:image/png;base64,${messy}`, "image/png");
+    expect(alreadyWrapped).toBe(`data:image/png;base64,${standard}`);
+    expect(Array.from(decodeBase64Bytes(`data:image/png;base64,${alreadyWrapped}`))).toEqual(Array.from(pngBytes));
+
+    // 中转站把直链 URL 塞进 inlineData.data / b64_json 时原样返回，不再误拼成 data: 触发 atob 报错
+    expect(toImageDataUrl("https://cdn.example.com/out.png", "image/png")).toBe("https://cdn.example.com/out.png");
+});
+
+test("requestEcomImage prefers final non-thought Gemini images and surfaces safety/refusal reasons directly", async () => {
+    const postSpy = spyOn(axios, "post").mockResolvedValueOnce({
+        data: {
+            candidates: [
+                {
+                    content: {
+                        parts: [
+                            { thought: true, inlineData: { mimeType: "image/png", data: "iVBORw0KGgo=" } },
+                            { inlineData: { mimeType: "image/png", data: "QUJDRA==" } },
+                        ],
+                    },
+                },
+            ],
+        },
+    } as never);
+
+    const config = {
+        ...defaultConfig,
+        apiFormat: "gemini" as const,
+        baseUrl: "https://generativelanguage.googleapis.com",
+        apiKey: "AIza-test-key",
+        model: "gemini-ch::gemini-3.1-flash-image",
+        quality: "2k",
+        size: "1536x2048",
+        count: "1",
+        channels: [
+            {
+                id: "gemini-ch",
+                name: "Gemini",
+                baseUrl: "https://generativelanguage.googleapis.com",
+                apiKey: "AIza-test-key",
+                apiFormat: "gemini" as const,
+                models: [{ name: "gemini-3.1-flash-image", capability: "image" as const }],
+            },
+        ],
+    };
+
+    const res = await requestEcomImage(config, "portrait", []);
+    // 跳过 thought: true 草稿图，只返回正式成图
+    expect(res.images).toHaveLength(1);
+    expect(res.images[0].dataUrl).toBe("data:image/png;base64,QUJDRA==");
+
+    // 官方 Gemini 安全拦截返回无图时直接抛出真实原因，不再回退撞 OpenAI 端点
+    postSpy.mockResolvedValueOnce({
+        data: {
+            promptFeedback: { blockReason: "SAFETY" },
+            candidates: [{ finishReason: "SAFETY", content: { parts: [{ text: "Blocked by safety policy" }] } }],
+        },
+    } as never);
+    await expect(requestEcomImage(config, "blocked prompt", [])).rejects.toThrow("blockReason: SAFETY");
+    expect(postSpy).toHaveBeenCalledTimes(2);
 });

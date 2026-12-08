@@ -8,11 +8,56 @@
  * application/octet-stream, which is not supported"），所以在发请求前必须按文件头纠正。
  */
 
+/**
+ * 规范化 base64 字符串：去掉空白与换行、把 URL-safe 字符（- / _）转为标准（+ / /），并补齐 `=` 填充。
+ * 浏览器 `atob()` 对这三种情况都会直接抛 `The string to be decoded is not correctly encoded`。
+ */
+export function normalizeBase64(raw: string): string {
+    const cleaned = raw.trim().replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+    const pad = cleaned.length % 4;
+    return pad === 0 ? cleaned : cleaned + "=".repeat(4 - pad);
+}
+
+/**
+ * 把上游返回的 base64 / data URL / http URL 字段规范成可直接使用的图片地址。
+ * 部分 Gemini / OpenAI 中转站会把完整 `data:image/...;base64,...` 或 `https://...`
+ * 直接塞进 `inlineData.data` / `b64_json`，不能再盲目二次拼接 `data:...;base64,`。
+ */
+export function toImageDataUrl(raw: string, mimeType = "image/png"): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    const nested = trimmed.match(/^data:([^;,]*)(?:;[^,]*)*;base64,(.+)$/is);
+    if (nested) {
+        const clean = normalizeBase64(nested[2]);
+        return `data:${normalizeImageMimeType(nested[1] || mimeType, clean)};base64,${clean}`;
+    }
+    if (/^data:/i.test(trimmed)) return trimmed;
+    const clean = normalizeBase64(trimmed);
+    return `data:${normalizeImageMimeType(mimeType, clean)};base64,${clean}`;
+}
+
+/** 将 data URL 或裸 base64 解码为字节数组，兼容空白换行、URL-safe 字符、缺省填充与误拼的双层 data: 前缀。 */
+export function decodeBase64Bytes(raw: string) {
+    let payload = raw.trim();
+    for (let depth = 0; depth < 3; depth += 1) {
+        const match = payload.match(/^data:[^;,]*?(?:;[^,]*)*;base64,(.+)$/is);
+        if (!match) break;
+        payload = match[1].trim();
+    }
+    const binary = atob(normalizeBase64(payload));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return bytes;
+}
+
 /** 取 base64 前若干字节；解码失败时返回空数组，交给调用方走默认值。 */
 function base64Head(base64: string, maxBytes = 32): Uint8Array {
-    const head = base64.slice(0, Math.ceil((maxBytes * 4) / 3)).replace(/\s+/g, "");
+    const cleaned = base64.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+    const take = Math.min(cleaned.length, Math.ceil((maxBytes * 4) / 3)) & ~3;
+    if (!take) return new Uint8Array();
     try {
-        const binary = atob(head);
+        const binary = atob(cleaned.slice(0, take));
         const bytes = new Uint8Array(binary.length);
         for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
         return bytes;
@@ -99,9 +144,9 @@ export function normalizeImageMimeType(mimeType: string | undefined, base64: str
  * 非 data URL 原样返回。
  */
 export function normalizeDataUrlMime(url: string): string {
-    const match = url.match(/^data:([^;,]*)(;base64,.+)$/s);
+    const match = url.match(/^data:([^;,]*)(?:;[^,]*)*;base64,(.+)$/is);
     if (!match) return url;
-    const base64 = match[2].replace(/^;base64,/, "");
+    const base64 = normalizeBase64(match[2]);
     const mime = normalizeImageMimeType(match[1], base64);
     return `data:${mime};base64,${base64}`;
 }

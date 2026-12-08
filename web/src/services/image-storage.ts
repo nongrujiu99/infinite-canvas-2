@@ -4,7 +4,7 @@ import { nanoid } from "nanoid";
 import i18n from "@/i18n";
 import { withLocalProxy } from "@/stores/use-config-store";
 import { createImageThumbnail } from "@/lib/image-thumbnail";
-import { normalizeDataUrlMime } from "@/lib/image-mime";
+import { decodeBase64Bytes, normalizeDataUrlMime, normalizeImageMimeType } from "@/lib/image-mime";
 
 export type UploadedImage = {
     url: string;
@@ -39,12 +39,19 @@ type ImageReadOptions = { signal?: AbortSignal };
 export async function uploadImage(input: string | Blob, options?: ImageReadOptions): Promise<UploadedImage> {
     if (typeof input !== "string") return storeImage(input, options);
     if (/^data:/i.test(input)) {
-        const match = input.match(/^data:([^;,]+);base64,(.+)$/);
-        if (!match) throw new Error(i18n.t("common.imageReadFailed"));
-        const binary = atob(match[2]);
-        const bytes = new Uint8Array(binary.length);
-        for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-        return storeImage(new Blob([bytes], { type: match[1] }), options);
+        const match = input.match(/^data:([^;,]*)(?:;[^,]*)*;base64,(.+)$/is);
+        if (!match) {
+            // 非 base64 的 data URL（例如 URL 编码的 SVG）交给浏览器 fetch 原生解码
+            return storeImage(await (await fetch(input, { signal: options?.signal })).blob(), options);
+        }
+        let bytes: ReturnType<typeof decodeBase64Bytes>;
+        try {
+            bytes = decodeBase64Bytes(match[2]);
+        } catch {
+            throw new Error(i18n.t("common.imageReadFailed"));
+        }
+        const mime = normalizeImageMimeType(match[1], match[2]);
+        return storeImage(new Blob([bytes], { type: mime }), options);
     }
 
     let blob: Blob;

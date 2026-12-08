@@ -440,17 +440,17 @@ test("requestEcomImage prefers final non-thought Gemini images and surfaces safe
     const config = {
         ...defaultConfig,
         apiFormat: "gemini" as const,
-        baseUrl: "https://generativelanguage.googleapis.com",
+        baseUrl: "https://gemini-thought-test.invalid",
         apiKey: "AIza-test-key",
-        model: "gemini-ch::gemini-3.1-flash-image",
+        model: "gemini-thought-ch::gemini-3.1-flash-image",
         quality: "2k",
         size: "1536x2048",
         count: "1",
         channels: [
             {
-                id: "gemini-ch",
+                id: "gemini-thought-ch",
                 name: "Gemini",
-                baseUrl: "https://generativelanguage.googleapis.com",
+                baseUrl: "https://gemini-thought-test.invalid",
                 apiKey: "AIza-test-key",
                 apiFormat: "gemini" as const,
                 models: [{ name: "gemini-3.1-flash-image", capability: "image" as const }],
@@ -463,13 +463,28 @@ test("requestEcomImage prefers final non-thought Gemini images and surfaces safe
     expect(res.images).toHaveLength(1);
     expect(res.images[0].dataUrl).toBe("data:image/png;base64,QUJDRA==");
 
-    // 官方 Gemini 安全拦截返回无图时直接抛出真实原因，不再回退撞 OpenAI 端点
+    // 官方 Gemini 安全拦截返回无图时直接抛出真实原因，不再回退撞 OpenAI 端点（使用独立渠道避免串行节流拖慢单测）
+    const safetyConfig = {
+        ...config,
+        baseUrl: "https://gemini-safety-test.invalid",
+        model: "gemini-safety-ch::gemini-3.1-flash-image",
+        channels: [
+            {
+                id: "gemini-safety-ch",
+                name: "Gemini Safety",
+                baseUrl: "https://gemini-safety-test.invalid",
+                apiKey: "AIza-test-key",
+                apiFormat: "gemini" as const,
+                models: [{ name: "gemini-3.1-flash-image", capability: "image" as const }],
+            },
+        ],
+    };
     postSpy.mockResolvedValueOnce({
         data: {
             promptFeedback: { blockReason: "SAFETY" },
             candidates: [{ finishReason: "SAFETY", content: { parts: [{ text: "Blocked by safety policy" }] } }],
         },
     } as never);
-    await expect(requestEcomImage(config, "blocked prompt", [])).rejects.toThrow("blockReason: SAFETY");
+    await expect(requestEcomImage(safetyConfig, "blocked prompt", [])).rejects.toThrow("blockReason: SAFETY");
     expect(postSpy).toHaveBeenCalledTimes(2);
 });

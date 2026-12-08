@@ -1,18 +1,18 @@
 import { App, Button, Dropdown, Image, Input, Popconfirm, Tooltip } from "antd";
-import { Brain, Check, ChevronDown, ChevronRight, ImagePlus, Loader2, Pencil, Plus, Send, Sparkles, Square, Trash2, Undo2, X } from "lucide-react";
+import { Brain, Check, ChevronDown, ChevronRight, Image as ImageIcon, ImagePlus, Loader2, MessageSquare, Pencil, Plus, Send, Sparkles, Square, Trash2, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AgentQuestionNav } from "@/components/agent/agent-question-nav";
 import { AgentResultPanel } from "@/components/agent/agent-result-panel";
 import { StoredImage } from "@/components/agent/stored-image";
-import { uploadImage } from "@/services/image-storage";
+import { resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { polishAgentText, runAgentTurn, type AgentLogEntry } from "@/services/api/agent";
 import { useAgentStore } from "@/stores/agent/use-agent-store";
-import { isModelChannelConfigured, modelCapabilityOf, modelOptionLabel, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { isModelChannelConfigured, modelCapabilityOf, modelOptionLabel, modelOptionName, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { reasoningEffortLabel } from "@/components/text-settings-panel";
 import type { ReasoningEffort } from "@/stores/use-config-store";
-import type { AgentMessage } from "@/types/agent";
+import type { AgentMessage, AgentResult } from "@/types/agent";
 import type { ReferenceImage } from "@/types/image";
 import { cn } from "@/lib/utils";
 
@@ -78,6 +78,8 @@ export default function AgentPage() {
     const highlightTimerRef = useRef<number | undefined>(undefined);
     /** 「对话模型是生图模型」的提醒每条会话只弹一次，别每发一句都打扰。 */
     const imageModelHintRef = useRef(false);
+    /** 正在异步解析加入参考图的结果 key，防止快速连点重复入队。 */
+    const pendingRefKeysRef = useRef<Set<string>>(new Set());
 
     const activeConversation = conversations.find((conversation) => conversation.id === activeId);
     const resultById = useMemo(() => new Map(results.map((item) => [item.id, item])), [results]);
@@ -150,17 +152,37 @@ export default function AgentPage() {
         setRenameValue("");
     }, []);
 
+    // 切换或新建会话时清空未发送的附件与优化撤销点，防止旧会话参考图串入新会话
+    const handleCreateConversation = useCallback(() => {
+        setAttachments([]);
+        setOptimizeUndo(undefined);
+        createConversation();
+    }, [createConversation]);
+
+    const handleSelectConversation = useCallback((id: string) => {
+        if (id === activeId) return;
+        setAttachments([]);
+        setOptimizeUndo(undefined);
+        setActiveConversation(id);
+    }, [activeId, setActiveConversation]);
+
     // 删除会话：删光后自动新建一个空会话，保证工作台始终有可用的对话。
     const handleDeleteConversation = useCallback((id: string) => {
         // 只中断属于该会话的在途请求：删别的会话时不应打断正在生成的那一轮。
         if (runOwnerRef.current === id) abortRef.current?.abort();
+        if (id === activeId) {
+            setAttachments([]);
+            setOptimizeUndo(undefined);
+        }
         const remaining = conversations.filter((conversation) => conversation.id !== id);
         deleteConversation(id);
         if (!remaining.length) createConversation();
-    }, [conversations, deleteConversation, createConversation]);
+    }, [activeId, conversations, deleteConversation, createConversation]);
 
     const channelReady = isModelChannelConfigured(config, activeModel);
     const imageChannelReady = isModelChannelConfigured(config, activeImageModel);
+    const textModelOptions = useMemo(() => selectableModelsByCapability(config, "text"), [config]);
+    const imageModelOptions = useMemo(() => selectableModelsByCapability(config, "image"), [config]);
 
     const handleSend = useCallback(async () => {
         const text = input.trim();
@@ -335,6 +357,46 @@ export default function AgentPage() {
         abortRef.current?.abort();
     }, []);
 
+    // 将右侧生成结果加进输入框附件作为参考图，先校验本地副本未失效，避免塞入破图。
+    const handleUseResultAsReference = useCallback(async (result: AgentResult, previewUrl: string) => {
+        const isSame = (item: ReferenceImage) => (result.storageKey && item.storageKey === result.storageKey) || item.id === result.id;
+        if (attachments.some(isSame)) {
+            message.info(t("agent.referenceExists"));
+            return;
+        }
+        const pendingKey = result.storageKey || result.id;
+        if (pendingRefKeysRef.current.has(pendingKey)) return;
+        const originConversationId = activeId;
+        pendingRefKeysRef.current.add(pendingKey);
+        try {
+            const src = result.storageKey ? await resolveImageUrl(result.storageKey, "") : (previewUrl || result.dataUrl);
+            // 异步读取期间切换了会话：不再把旧会话结果塞进新会话输入框
+            if (useAgentStore.getState().activeConversationId !== originConversationId) return;
+            if (!src) {
+                message.error(t("agent.imageExpired"));
+                return;
+            }
+            setAttachments((prev) =>
+                prev.some(isSame)
+                    ? prev
+                    : [
+                          ...prev,
+                          {
+                              id: result.id,
+                              name: result.prompt.replace(/\s+/g, " ").trim().slice(0, 20) || "generated",
+                              type: result.mimeType || "image/png",
+                              dataUrl: src,
+                              storageKey: result.storageKey,
+                              url: src,
+                          },
+                      ],
+            );
+            message.success(t("agent.referenceAdded"));
+        } finally {
+            pendingRefKeysRef.current.delete(pendingKey);
+        }
+    }, [activeId, attachments, message, t]);
+
     // 文件选择、拖拽、粘贴三条入口共用：先按类型/大小过滤并汇总提示，再并发落库。
     const handleFiles = useCallback(async (files: File[]) => {
         if (!files.length) return;
@@ -424,51 +486,25 @@ export default function AgentPage() {
                 </div>
             ) : null}
             <div className="min-h-0 flex-1 overflow-hidden">
-                <div className="mx-auto flex h-full w-full max-w-[100rem] flex-col px-4 pt-4 pb-5 sm:px-6">
-                    <header className="mb-4 flex shrink-0 items-center justify-between gap-3">
+                <div className="mx-auto flex h-full w-full max-w-[100rem] flex-col px-4 pt-4 pb-4 sm:px-6">
+                    {/* 与图像工作台保持一致：宽屏标题收进左栏顶部，三栏齐平；仅窄屏保留紧凑页头 */}
+                    <header className="mb-3 flex shrink-0 items-center justify-between gap-3 lg:hidden">
                         <div className="flex min-w-0 items-baseline gap-2.5">
                             <h1 className="shrink-0 text-[16px] font-semibold tracking-tight text-foreground">{t("navigation.agent")}</h1>
                             <p className="hidden truncate text-[12px] text-muted-foreground sm:block">{t("agent.subtitle")}</p>
                         </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                            {conversationRunning ? (
-                                <span className={cn(
-                                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium",
-                                    activeTool ? "border-primary/50 text-primary" : "border-primary/30 text-primary",
-                                )}>
-                                    <span className={activeTool ? "thinking-dots" : "thinking-dots thinking-dots-muted"} />
-                                    {activeTool ? (activeTool === "generate_image" ? t("agent.toolGenerating") : t("agent.toolEditing")) : t("agent.thinking")}
-                                </span>
-                            ) : null}
-                            <Tooltip title={channelReady ? `${t("agent.model")}：${modelOptionLabel(config, activeModel)}` : t("agent.noChannelHint")}>
-                                <button
-                                    type="button"
-                                    onClick={() => openConfigDialog(false, "preferences")}
-                                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
-                                >
-                                    <span className={cn("size-1.5 rounded-full", channelReady ? "bg-emerald-500" : "bg-amber-500")} />
-                                    <span className="max-w-[11rem] truncate">{t("agent.chatModelShort")} · {modelOptionLabel(config, activeModel)}</span>
-                                </button>
-                            </Tooltip>
-                            <Tooltip title={imageChannelReady ? `${t("agent.imageModel")}：${modelOptionLabel(config, activeImageModel)}` : t("agent.noImageChannelHint")}>
-                                <button
-                                    type="button"
-                                    onClick={() => openConfigDialog(false, "preferences")}
-                                    className="hidden shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10 sm:inline-flex"
-                                >
-                                    <span className={cn("size-1.5 rounded-full", imageChannelReady ? "bg-emerald-500" : "bg-amber-500")} />
-                                    <span className="max-w-[11rem] truncate">{t("agent.imageModelShort")} · {modelOptionLabel(config, activeImageModel)}</span>
-                                </button>
-                            </Tooltip>
-                        </div>
                     </header>
 
-                    <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)_minmax(0,17rem)]">
-                        {/* 左：会话列表 */}
+                    <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,11.5rem)_minmax(0,1fr)_minmax(0,29rem)] xl:grid-cols-[minmax(0,13.5rem)_minmax(0,1fr)_minmax(0,32rem)]">
+                        {/* 左：会话列表（宽屏顶部承接页面标题，与图像工作台左栏一致） */}
                         <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border">
                             <div className="flex shrink-0 items-center justify-between border-b border-border/60 px-3 py-2">
-                                <span className="text-[12px] font-medium text-foreground">{t("agent.newConversation")}</span>
-                                <Button size="small" type="text" icon={<Plus className="size-3.5" />} onClick={() => createConversation()} />
+                                <h1 className="truncate text-[14px] leading-6 font-semibold text-foreground" title={t("agent.subtitle")}>
+                                    {t("navigation.agent")}
+                                </h1>
+                                <Tooltip title={t("agent.newConversation")}>
+                                    <Button size="small" type="text" icon={<Plus className="size-3.5" />} onClick={handleCreateConversation} />
+                                </Tooltip>
                             </div>
                             <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
                                 {conversations.length ? (
@@ -499,7 +535,7 @@ export default function AgentPage() {
                                                     >
                                                         <button
                                                             type="button"
-                                                            onClick={() => setActiveConversation(conversation.id)}
+                                                            onClick={() => handleSelectConversation(conversation.id)}
                                                             className={cn(
                                                                 "min-w-0 flex-1 truncate text-left text-[12px]",
                                                                 conversation.id === activeId ? "text-foreground" : "text-muted-foreground",
@@ -696,9 +732,9 @@ export default function AgentPage() {
                                         variant="borderless"
                                         className="agent-composer-input !resize-none !bg-transparent !px-3 !py-2.5 !text-[13px] !leading-[1.6]"
                                     />
-                                    {/* 工具栏：左侧能力入口，右侧发送；位置固定、状态清晰 */}
+                                    {/* 工具栏：左侧能力入口（上传 / 思考强度 / 对话与生图模型 / 优化表达），右侧发送 */}
                                     <div className="flex items-center justify-between gap-2 border-t border-border/60 px-2 py-1.5">
-                                        <div className="flex min-w-0 items-center gap-0.5">
+                                        <div className="flex min-w-0 flex-wrap items-center gap-0.5">
                                             <Tooltip title={t("common.upload")}>
                                                 <label className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10">
                                                     <ImagePlus className="size-4" />
@@ -717,10 +753,58 @@ export default function AgentPage() {
                                                         onClick: ({ key }) => updateConfig("reasoningEffort", key as ReasoningEffort),
                                                     }}
                                                 >
-                                                    <button type="button" className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10">
+                                                    <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[12px] text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10">
                                                         <Brain className="size-4" />
                                                         <span className="hidden sm:inline">{reasoningEffortLabel(config.reasoningEffort || "auto")}</span>
                                                         <ChevronDown className="size-3" />
+                                                    </button>
+                                                </Dropdown>
+                                            </Tooltip>
+                                            <Tooltip title={channelReady ? `${t("agent.model")}：${modelOptionLabel(config, activeModel)}` : t("agent.noChannelHint")}>
+                                                <Dropdown
+                                                    trigger={["click"]}
+                                                    menu={{
+                                                        selectedKeys: activeModel ? [activeModel] : [],
+                                                        items: [
+                                                            ...textModelOptions.map((model) => ({ key: model, label: modelOptionLabel(config, model) })),
+                                                            ...(textModelOptions.length ? [{ type: "divider" as const }] : []),
+                                                            { key: "__config__", label: t("navigation.config") },
+                                                        ],
+                                                        onClick: ({ key }) => {
+                                                            if (key === "__config__") openConfigDialog(false, "preferences");
+                                                            else updateConfig("textModel", key);
+                                                        },
+                                                    }}
+                                                >
+                                                    <button type="button" className="inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12px] text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10">
+                                                        <span className={cn("size-1.5 shrink-0 rounded-full", channelReady ? "bg-emerald-500" : "bg-amber-500")} />
+                                                        <MessageSquare className="size-3.5 shrink-0 opacity-75" />
+                                                        <span className="max-w-[7.5rem] truncate">{modelOptionName(activeModel) || t("agent.model")}</span>
+                                                        <ChevronDown className="size-3 shrink-0" />
+                                                    </button>
+                                                </Dropdown>
+                                            </Tooltip>
+                                            <Tooltip title={imageChannelReady ? `${t("agent.imageModel")}：${modelOptionLabel(config, activeImageModel)}` : t("agent.noImageChannelHint")}>
+                                                <Dropdown
+                                                    trigger={["click"]}
+                                                    menu={{
+                                                        selectedKeys: activeImageModel ? [activeImageModel] : [],
+                                                        items: [
+                                                            ...imageModelOptions.map((model) => ({ key: model, label: modelOptionLabel(config, model) })),
+                                                            ...(imageModelOptions.length ? [{ type: "divider" as const }] : []),
+                                                            { key: "__config__", label: t("navigation.config") },
+                                                        ],
+                                                        onClick: ({ key }) => {
+                                                            if (key === "__config__") openConfigDialog(false, "preferences");
+                                                            else updateConfig("imageModel", key);
+                                                        },
+                                                    }}
+                                                >
+                                                    <button type="button" className="inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12px] text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10">
+                                                        <span className={cn("size-1.5 shrink-0 rounded-full", imageChannelReady ? "bg-emerald-500" : "bg-amber-500")} />
+                                                        <ImageIcon className="size-3.5 shrink-0 opacity-75" />
+                                                        <span className="max-w-[7.5rem] truncate">{modelOptionName(activeImageModel) || t("agent.imageModel")}</span>
+                                                        <ChevronDown className="size-3 shrink-0" />
                                                     </button>
                                                 </Dropdown>
                                             </Tooltip>
@@ -759,7 +843,7 @@ export default function AgentPage() {
                         {/* 右：结果 */}
                         <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border">
                             {/* 只有真正调用生图/编辑工具时才算「出图中」；纯文本问答不触发骨架与计时 */}
-                            <AgentResultPanel conversationId={activeId} generating={conversationRunning && Boolean(activeTool)} />
+                            <AgentResultPanel conversationId={activeId} generating={conversationRunning && Boolean(activeTool)} onUseAsReference={handleUseResultAsReference} />
                         </div>
                     </div>
                 </div>

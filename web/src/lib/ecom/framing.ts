@@ -205,10 +205,10 @@ export function buildFramingBlock({
         const rightMargin = frameRect ? Math.max(0, 100 - frameRect.left - frameRect.width) : Math.max(0, Math.round(100 - cx - w / 2));
         const topMargin = frameRect?.top;
         const bottomMargin = frameRect ? Math.max(0, 100 - frameRect.top - frameRect.height) : undefined;
-        const hasVertical = typeof topMargin === "number" && typeof bottomMargin === "number";
-        const spanText = hasVertical
-            ? `occupies ${widthPct}% of the frame width and ${frameRect.height}% of the frame height (left margin ~${leftMargin}%, right margin ~${rightMargin}%, top margin ~${topMargin}%, bottom margin ~${bottomMargin}% — ${marginPlacementSummary(leftMargin, rightMargin, topMargin, bottomMargin)})`
-            : `occupies about ${widthPct}% of the frame width (leaving roughly ${leftMargin}% margin on the left and ${rightMargin}% on the right), with its centre ${Math.round(cx)}% from the left edge and ${Math.round(cy)}% from the top edge — ${placementPhrase(cx, cy)}`;
+        const spanText =
+            frameRect && typeof topMargin === "number" && typeof bottomMargin === "number"
+                ? `occupies ${widthPct}% of the frame width and ${frameRect.height}% of the frame height (left margin ~${leftMargin}%, right margin ~${rightMargin}%, top margin ~${topMargin}%, bottom margin ~${bottomMargin}% — ${marginPlacementSummary(leftMargin, rightMargin, topMargin, bottomMargin)})`
+                : `occupies about ${widthPct}% of the frame width (leaving roughly ${leftMargin}% margin on the left and ${rightMargin}% on the right), with its centre ${Math.round(cx)}% from the left edge and ${Math.round(cy)}% from the top edge — ${placementPhrase(cx, cy)}`;
         const tightShot = widthPct >= 65;
         return [
             "[Framing]",

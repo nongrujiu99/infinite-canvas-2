@@ -13,7 +13,7 @@
  * 浏览器 `atob()` 对这三种情况都会直接抛 `The string to be decoded is not correctly encoded`。
  */
 export function normalizeBase64(raw: string): string {
-    const cleaned = raw.trim().replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+    const cleaned = raw.trim().replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
     const pad = cleaned.length % 4;
     return pad === 0 ? cleaned : cleaned + "=".repeat(4 - pad);
 }

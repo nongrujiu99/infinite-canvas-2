@@ -24,11 +24,21 @@ type AgentStore = {
     deleteConversation: (id: string) => void;
 
     addResults: (results: AgentResult[]) => void;
+    removeResult: (id: string) => void;
+    clearResults: (conversationId?: string) => void;
 
     setPreferences: (patch: Partial<AgentPreferences>) => void;
 };
 
 const AGENT_STORE_KEY = "infinite-canvas:agent_store";
+
+/** 删会话或删结果后异步触发一次未引用图片回收（测试环境无 window 时跳过）。 */
+function scheduleAgentImageCleanup() {
+    if (typeof window === "undefined") return;
+    void import("@/stores/use-asset-store").then(({ useAssetStore }) => {
+        useAssetStore.getState().cleanupImages();
+    });
+}
 
 /** 超出上限时丢弃最旧的元素，保证列表只保留最近 N 条。 */
 export function trimTo<T>(list: T[], limit: number): T[] {
@@ -80,20 +90,67 @@ export const useAgentStore = create<AgentStore>()(
                     conversations: state.conversations.map((conversation) => (conversation.id === id ? { ...conversation, title } : conversation)),
                 })),
 
-            deleteConversation: (id) =>
+            deleteConversation: (id) => {
                 set((state) => {
+                    const target = state.conversations.find((conversation) => conversation.id === id);
+                    const removedIds = new Set(target?.messages.flatMap((msg) => msg.resultIds || []) || []);
                     const remaining = state.conversations.filter((conversation) => conversation.id !== id);
+                    const remainingIds = new Set(remaining.map((conversation) => conversation.id));
                     const deletingActive = state.activeConversationId === id;
                     return {
                         conversations: remaining,
-                        // 级联清理该会话产生的结果，避免 IndexedDB 里残留孤儿数据。
-                        results: state.results.filter((result) => result.conversationId !== id),
+                        // 彻底清理该会话产生的结果（按 conversationId 与消息 resultIds 双重匹配）以及无主孤儿结果
+                        results: state.results.filter(
+                            (result) =>
+                                result.conversationId !== id &&
+                                !removedIds.has(result.id) &&
+                                Boolean(result.conversationId && remainingIds.has(result.conversationId)),
+                        ),
                         // 删除的是当前会话时，切到剩余的第一个；删光则为 undefined，由 UI 兜底新建。
                         activeConversationId: deletingActive ? remaining[0]?.id : state.activeConversationId,
                     };
-                }),
+                });
+                scheduleAgentImageCleanup();
+            },
 
             addResults: (results) => set((state) => ({ results: [...state.results, ...results] })),
+
+            // 只删记录不直接删本地 blob：「存到我的素材 / 模板」可能复用同一 storageKey，由回收器统一清理。
+            removeResult: (id) => {
+                set((state) => ({
+                    results: state.results.filter((item) => item.id !== id),
+                    conversations: state.conversations.map((conversation) => ({
+                        ...conversation,
+                        messages: conversation.messages.map((msg) =>
+                            msg.resultIds?.includes(id)
+                                ? { ...msg, resultIds: msg.resultIds.filter((itemId) => itemId !== id) }
+                                : msg,
+                        ),
+                    })),
+                }));
+                scheduleAgentImageCleanup();
+            },
+
+            clearResults: (conversationId) => {
+                set((state) => {
+                    const target = conversationId ? state.conversations.find((conversation) => conversation.id === conversationId) : undefined;
+                    const targetIds = new Set(target?.messages.flatMap((msg) => msg.resultIds || []) || []);
+                    return {
+                        results: conversationId
+                            ? state.results.filter((item) => item.conversationId !== conversationId && !targetIds.has(item.id))
+                            : [],
+                        conversations: state.conversations.map((conversation) =>
+                            !conversationId || conversation.id === conversationId
+                                ? {
+                                      ...conversation,
+                                      messages: conversation.messages.map((msg) => (msg.resultIds?.length ? { ...msg, resultIds: [] } : msg)),
+                                  }
+                                : conversation,
+                        ),
+                    };
+                });
+                scheduleAgentImageCleanup();
+            },
 
             setPreferences: (patch) => set((state) => ({ preferences: { ...state.preferences, ...patch } })),
         }),

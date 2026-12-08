@@ -633,6 +633,7 @@ export const useEcomStudioStore = create<EcomStudioStore>()(
                 paletteIndex: state.paletteIndex,
                 entry: state.entry,
                 anglePolicy: state.anglePolicy,
+                targetAngle: state.anglePolicy === "change" ? state.targetAngle : undefined,
                 outputByEntry: state.outputByEntry,
                 subjectScale: state.subjectScale,
                 subjectAnchor: state.subjectAnchor,

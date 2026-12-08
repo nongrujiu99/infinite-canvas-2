@@ -28,7 +28,24 @@ function round1(value: number) {
  * 框按**产品本体**的边界画（先量出主图里的紧致内容框），不是按整张图的边界——
  * 主图带白边和投影留白，按整图算的话框会比产品大一圈、中心也更偏，拖到哪儿成片就偏一截。
  */
-export function FramingCanvas({ ratio, image, box, auto, onChange }: { ratio: string; image?: ReferenceImage; box: EcomSubjectBox; auto: boolean; onChange: (box: EcomSubjectBox) => void }) {
+export function FramingCanvas({
+    ratio,
+    image,
+    box,
+    auto,
+    onChange,
+    maxHeight,
+    hideFooter = false,
+}: {
+    ratio: string;
+    image?: ReferenceImage;
+    box: EcomSubjectBox;
+    auto: boolean;
+    onChange: (box: EcomSubjectBox) => void;
+    /** 内联嵌入面板时限制最大高度，避免 3:4 / 9:16 竖图把参数区拉得过长。 */
+    maxHeight?: number;
+    hideFooter?: boolean;
+}) {
     const { t } = useTranslation();
     const frameRef = useRef<HTMLDivElement>(null);
     // 记录 natural 和 trim 对应的 src：换图瞬间两者可能一先一后就绪，未对齐前不触发兜底写回
@@ -149,9 +166,18 @@ export function FramingCanvas({ ratio, image, box, auto, onChange }: { ratio: st
         onChange(view);
     }, [auto, box, imageReady, onChange, view]);
 
+    const frameStyle = maxHeight
+        ? {
+              aspectRatio: String(frameAspect),
+              maxHeight: `${maxHeight}px`,
+              // 所有比例统一按 maxHeight * frameAspect 限宽：否则 1:1 / 4:3 会被 width: 100% + maxHeight 压成扁长方形，内部产品框也会溢边被裁
+              width: `min(100%, ${Math.round(maxHeight * frameAspect)}px)`,
+          }
+        : { aspectRatio: String(frameAspect) };
+
     return (
         <div>
-            <div ref={frameRef} className="relative w-full touch-none overflow-hidden rounded-lg border border-border/70 bg-muted/25 select-none" style={{ aspectRatio: String(frameAspect) }}>
+            <div ref={frameRef} className="relative mx-auto w-full touch-none overflow-hidden rounded-lg border border-border/70 bg-muted/25 select-none" style={frameStyle}>
                 {/* 三等分辅助线：让用户对「产品落在左三分之一」这种说法有直观参照 */}
                 <span className="pointer-events-none absolute inset-y-0 left-1/3 border-l border-dashed border-border/40" />
                 <span className="pointer-events-none absolute inset-y-0 left-2/3 border-l border-dashed border-border/40" />
@@ -197,7 +223,7 @@ export function FramingCanvas({ ratio, image, box, auto, onChange }: { ratio: st
                     )}
 
                     {/* 标签放框内左上角：框贴顶时放外面会被画布裁掉 */}
-                    <span data-framing-label className="pointer-events-none absolute top-0.5 left-0.5 rounded-full bg-background/85 px-1 text-xs leading-[14px] font-medium text-muted-foreground tabular-nums">
+                    <span data-framing-label className="pointer-events-none absolute top-0.5 left-0.5 rounded-full bg-background/85 px-1 text-[10px] leading-[13px] font-medium text-muted-foreground tabular-nums">
                         {Math.round(view.w)}%
                     </span>
 
@@ -207,10 +233,12 @@ export function FramingCanvas({ ratio, image, box, auto, onChange }: { ratio: st
                     </span>
                 </div>
             </div>
-            <p className="mt-1 flex items-center justify-between gap-2 text-xs leading-4 text-muted-foreground">
-                <span>{image ? (auto ? t("studio.settings.framingCanvasHint") : t("studio.settings.framingLockHint")) : t("studio.settings.framingCanvasNoImage")}</span>
-                {auto ? <span className="shrink-0 rounded-lg bg-muted px-1 text-xs">{t("studio.settings.framingAutoTag")}</span> : null}
-            </p>
+            {hideFooter ? null : (
+                <p className="mt-1 flex items-center justify-between gap-2 text-xs leading-4 text-muted-foreground">
+                    <span>{image ? (auto ? t("studio.settings.framingCanvasHint") : t("studio.settings.framingLockHint")) : t("studio.settings.framingCanvasNoImage")}</span>
+                    {auto ? <span className="shrink-0 rounded-lg bg-muted px-1 text-xs">{t("studio.settings.framingAutoTag")}</span> : null}
+                </p>
+            )}
         </div>
     );
 }

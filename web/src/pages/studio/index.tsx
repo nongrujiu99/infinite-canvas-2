@@ -329,10 +329,12 @@ export default function EcomStudioPage() {
      * 摘要按模式拼：配方、机位、构图都是产品图专有，文生图/图生图只留输出参数。
      * 抄同一句会给文生图显示「保角 · 配方名」，看起来像参数串台。
      */
-    const recapParts = isProduct
-        ? [style?.name ?? "", angleLabel ?? t("studio.settings.keepAngle"), ratio, scale.toUpperCase(), `×${count}`, framingLabel]
-        : [ratio, scale.toUpperCase(), `×${count}`, transparentBackground ? t("studio.settings.transparentRecap") : ""];
-    const recap = recapParts.filter(Boolean).join("  ·  ");
+    const recapSpecs = isProduct
+        ? [ratio, scale.toUpperCase(), `×${count}`, framingLabel].filter(Boolean).join(" · ")
+        : [ratio, scale.toUpperCase(), `×${count}`, transparentBackground ? t("studio.settings.transparentRecap") : ""].filter(Boolean).join(" · ");
+    const recapLead = isProduct ? style?.name ?? "" : t(STUDIO_ENTRY_LABEL_KEY[entry]);
+    const recapSub = isProduct ? angleLabel ?? t("studio.settings.keepAngle") : "";
+    const recap = [recapLead, recapSub, recapSpecs].filter(Boolean).join(" · ");
     // 补充描述只属于产品图模式；切到另外两种时不要把上一模式写的内容带进摘要
     const extraText = isProduct ? normalizeExtraPrompt(extraPrompt) : "";
     const recapTitle = extraText ? `${recap}\n${t("studio.style.extra")}：${extraText}` : recap;
@@ -431,7 +433,7 @@ export default function EcomStudioPage() {
                                 )}
                             </div>
 
-                            <div className="shrink-0 border-t border-border p-2.5">
+                            <div className="shrink-0 border-t border-border px-3.5 py-2.5 sm:px-4">
                                 {!channelReady ? (
                                     <p className="mb-2 flex items-start gap-1.5 rounded-lg border border-border bg-muted/60 px-2 py-1.5 text-xs leading-5 text-muted-foreground">
                                         <AlertTriangle className="mt-0.5 size-3 shrink-0 text-amber-500" />
@@ -440,6 +442,16 @@ export default function EcomStudioPage() {
                                         </span>
                                     </p>
                                 ) : null}
+
+                                <div className="mb-2 flex items-center justify-between gap-2 text-xs" title={recapTitle}>
+                                    <span className="min-w-0 truncate text-muted-foreground">
+                                        {recapLead ? <span className="font-medium text-foreground/85">{recapLead}</span> : null}
+                                        {recapSub ? <span className="ml-1.5 text-muted-foreground">· {recapSub}</span> : null}
+                                        {extraText ? <span className="ml-1.5 text-muted-foreground/80">· {t("studio.generate.extraIncluded")}</span> : null}
+                                        {isProduct && !productImage ? <span className="ml-1.5 text-amber-600/90 dark:text-amber-400/90">· {t("studio.generate.pickProduct")}</span> : null}
+                                    </span>
+                                    <span className="shrink-0 tabular-nums text-muted-foreground/80">{recapSpecs}</span>
+                                </div>
 
                                 <div className="flex items-center gap-2">
                                     <Button
@@ -459,14 +471,8 @@ export default function EcomStudioPage() {
                                     ) : null}
                                 </div>
 
-                                <p className="mt-1.5 truncate text-xs tabular-nums text-muted-foreground" title={recapTitle}>
-                                    {recap}
-                                    {extraText ? ` · ${t("studio.generate.extraIncluded")}` : ""}
-                                    {isProduct && !productImage ? ` · ${t("studio.generate.pickProduct")}` : ""}
-                                </p>
-
                                 {visibleGenerateError ? (
-                                    <div className="mt-1.5 rounded-lg bg-destructive/8 px-2 py-1">
+                                    <div className="mt-2 rounded-lg bg-destructive/8 px-2 py-1">
                                         <p className="flex items-start gap-1.5 text-xs leading-4 text-destructive">
                                             <AlertTriangle className="mt-0.5 size-3 shrink-0" />
                                             <span className="min-w-0 line-clamp-3">{visibleGenerateError}</span>

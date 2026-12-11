@@ -25,13 +25,19 @@ type AssetBase<T extends AssetKind> = {
     metadata?: Record<string, unknown>;
 };
 
+export type DeletedAsset = {
+    id: string;
+    deletedAt: string;
+};
+
 type AssetStore = {
     hydrated: boolean;
     assets: Asset[];
+    deletedAssets: DeletedAsset[];
     addAsset: (asset: Omit<Asset, "id" | "createdAt" | "updatedAt">) => string;
     updateAsset: (id: string, patch: Partial<Omit<Asset, "id" | "createdAt">>) => void;
     removeAsset: (id: string) => void;
-    replaceAssets: (assets: Asset[]) => void;
+    replaceAssets: (assets: Asset[], deletedAssets?: DeletedAsset[]) => void;
     cleanupImages: (extra?: unknown) => void;
 };
 
@@ -77,6 +83,7 @@ export const useAssetStore = create<AssetStore>()(
         (set, get) => ({
             hydrated: false,
             assets: [],
+            deletedAssets: [],
             addAsset: (asset) => {
                 const now = new Date().toISOString();
                 const id = nanoid();
@@ -89,11 +96,13 @@ export const useAssetStore = create<AssetStore>()(
                 })),
             removeAsset: (id) =>
                 set((state) => {
+                    const now = new Date().toISOString();
                     const assets = state.assets.filter((asset) => asset.id !== id);
+                    const deletedAssets = [...(state.deletedAssets || []).filter((item) => item.id !== id), { id, deletedAt: now }];
                     get().cleanupImages({ assets });
-                    return { assets };
+                    return { assets, deletedAssets };
                 }),
-            replaceAssets: (assets) => set({ assets }),
+            replaceAssets: (assets, deletedAssets = []) => set({ assets, deletedAssets }),
             cleanupImages: (extra) => {
                 window.setTimeout(async () => {
                     const { useCanvasStore } = await import("@/stores/canvas/use-canvas-store");
@@ -123,7 +132,7 @@ export const useAssetStore = create<AssetStore>()(
         {
             name: ASSET_STORE_KEY,
             storage: assetStorage,
-            partialize: (state) => ({ assets: state.assets }) as StorageValue<AssetStore>["state"],
+            partialize: (state) => ({ assets: state.assets, deletedAssets: state.deletedAssets }) as StorageValue<AssetStore>["state"],
             onRehydrateStorage: () => () => {
                 useAssetStore.setState({ hydrated: true });
             },

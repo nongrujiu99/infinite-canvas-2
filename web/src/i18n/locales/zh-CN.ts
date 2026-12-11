@@ -976,6 +976,22 @@ export default {
         shortcuts: "快捷键",
         lightTheme: "切换到浅色主题",
         darkTheme: "切换到深色主题",
+        cloudSync: {
+            title: "云端公用空间",
+            localMode: "本地模式（未登录）",
+            localHint: "不登录也可在本地完整使用；白名单账号登录后自动同步公用空间数据（API Key 仅保存在本机）。",
+            login: "白名单登录同步",
+            sharedBadge: "公用空间",
+            syncing: "正在同步…",
+            synced: "已同步",
+            syncedAt: "上次同步 {{time}}",
+            pending: "待同步 {{count}} 项",
+            error: "同步失败：{{reason}}",
+            oversizedWarning: "{{count}} 个文件超过 50 MB 上限，仅保存在当前浏览器本地，未上传云端。",
+            dismissNotice: "知道了",
+            syncNow: "立即同步",
+            logout: "退出登录",
+        },
     },
     home: {
         hero: {

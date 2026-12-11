@@ -28,12 +28,19 @@ export type SavedPrompt = {
     updatedAt: string;
 };
 
+export type DeletedPrompt = {
+    id: string;
+    deletedAt: string;
+};
+
 type PromptLibraryStore = {
     hydrated: boolean;
     prompts: SavedPrompt[];
+    deletedPrompts: DeletedPrompt[];
     addPrompt: (prompt: Omit<SavedPrompt, "id" | "createdAt" | "updatedAt">) => string;
     updatePrompt: (id: string, patch: Partial<Omit<SavedPrompt, "id" | "createdAt">>) => void;
     removePrompt: (id: string) => void;
+    replacePrompts: (prompts: SavedPrompt[], deletedPrompts?: DeletedPrompt[]) => void;
 };
 
 const PROMPT_LIBRARY_KEY = "infinite-canvas:prompt_library";
@@ -112,6 +119,7 @@ export const usePromptLibraryStore = create<PromptLibraryStore>()(
         (set) => ({
             hydrated: false,
             prompts: [],
+            deletedPrompts: [],
             addPrompt: (prompt) => {
                 const id = nanoid();
                 const now = new Date().toISOString();
@@ -122,12 +130,20 @@ export const usePromptLibraryStore = create<PromptLibraryStore>()(
                 set((state) => ({
                     prompts: state.prompts.map((item) => (item.id === id ? { ...item, ...patch, updatedAt: new Date().toISOString() } : item)),
                 })),
-            removePrompt: (id) => set((state) => ({ prompts: state.prompts.filter((item) => item.id !== id) })),
+            removePrompt: (id) =>
+                set((state) => {
+                    const now = new Date().toISOString();
+                    return {
+                        prompts: state.prompts.filter((item) => item.id !== id),
+                        deletedPrompts: [...(state.deletedPrompts || []).filter((item) => item.id !== id), { id, deletedAt: now }],
+                    };
+                }),
+            replacePrompts: (prompts, deletedPrompts = []) => set({ prompts, deletedPrompts }),
         }),
         {
             name: PROMPT_LIBRARY_KEY,
             storage: libraryStorage,
-            partialize: (state) => ({ prompts: state.prompts }) as StorageValue<PromptLibraryStore>["state"],
+            partialize: (state) => ({ prompts: state.prompts, deletedPrompts: state.deletedPrompts }) as StorageValue<PromptLibraryStore>["state"],
             onRehydrateStorage: () => () => {
                 usePromptLibraryStore.setState({ hydrated: true });
             },

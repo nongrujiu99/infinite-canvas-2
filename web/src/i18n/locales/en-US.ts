@@ -989,6 +989,22 @@ export default {
         shortcuts: "Keyboard shortcuts",
         lightTheme: "Switch to light theme",
         darkTheme: "Switch to dark theme",
+        cloudSync: {
+            title: "Shared Cloud Workspace",
+            localMode: "Local mode (signed out)",
+            localHint: "Use all features locally without signing in. Sign in with a whitelisted email to sync the shared workspace (API keys stay on this device).",
+            login: "Sign in to sync",
+            sharedBadge: "Shared",
+            syncing: "Syncing…",
+            synced: "Synced",
+            syncedAt: "Last synced {{time}}",
+            pending: "{{count}} pending",
+            error: "Sync failed: {{reason}}",
+            oversizedWarning: "{{count}} file(s) exceed the 50 MB limit and stay local only.",
+            dismissNotice: "Dismiss",
+            syncNow: "Sync now",
+            logout: "Sign out",
+        },
     },
     home: {
         hero: {

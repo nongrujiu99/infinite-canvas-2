@@ -1,6 +1,7 @@
 import localforage from "localforage";
-import { nanoid } from "nanoid";
 
+import { blobStorageKey } from "@/lib/content-hash";
+import { fetchCloudMediaBlob } from "@/services/cloud-media-transport";
 import { withLocalProxy } from "@/stores/use-config-store";
 
 export type UploadedFile = { url: string; storageKey: string; bytes: number; mimeType: string; width?: number; height?: number; durationMs?: number };
@@ -10,10 +11,11 @@ const objectUrls = new Map<string, string>();
 
 export async function uploadMediaFile(input: string | Blob, prefix = "file"): Promise<UploadedFile> {
     const blob = typeof input === "string" ? await (await fetch(withLocalProxy(input))).blob() : input;
-    const storageKey = `${prefix}:${nanoid()}`;
+    const storageKey = await blobStorageKey(prefix, blob);
     await store.setItem(storageKey, blob);
-    const url = URL.createObjectURL(blob);
-    objectUrls.set(storageKey, url);
+    const cachedUrl = objectUrls.get(storageKey);
+    const url = cachedUrl || URL.createObjectURL(blob);
+    if (!cachedUrl) objectUrls.set(storageKey, url);
     const meta = blob.type.startsWith("video/") ? await readVideoMeta(url) : blob.type.startsWith("audio/") ? await readAudioMeta(url) : {};
     return { url, storageKey, bytes: blob.size, mimeType: blob.type || "application/octet-stream", ...meta };
 }
@@ -22,15 +24,22 @@ export async function resolveMediaUrl(storageKey?: string, fallback = "") {
     if (!storageKey) return fallback;
     const cached = objectUrls.get(storageKey);
     if (cached) return cached;
-    const blob = await store.getItem<Blob>(storageKey);
+    const blob = await getMediaBlob(storageKey);
     if (!blob) return fallback;
+    const existing = objectUrls.get(storageKey);
+    if (existing) return existing;
     const url = URL.createObjectURL(blob);
     objectUrls.set(storageKey, url);
     return url;
 }
 
 export async function getMediaBlob(storageKey: string) {
-    return store.getItem<Blob>(storageKey);
+    const local = await store.getItem<Blob>(storageKey);
+    if (local) return local;
+    const remote = await fetchCloudMediaBlob(storageKey);
+    if (!remote) return null;
+    await store.setItem(storageKey, remote);
+    return remote;
 }
 
 export async function setMediaBlob(storageKey: string, blob: Blob) {

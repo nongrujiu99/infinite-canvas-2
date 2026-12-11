@@ -2,6 +2,8 @@ import localforage from "localforage";
 
 import { nanoid } from "nanoid";
 import i18n from "@/i18n";
+import { blobStorageKey } from "@/lib/content-hash";
+import { fetchCloudMediaBlob } from "@/services/cloud-media-transport";
 import { withLocalProxy } from "@/stores/use-config-store";
 import { createImageThumbnail } from "@/lib/image-thumbnail";
 import { decodeBase64Bytes, normalizeDataUrlMime, normalizeImageMimeType } from "@/lib/image-mime";
@@ -67,20 +69,24 @@ export async function uploadImage(input: string | Blob, options?: ImageReadOptio
 }
 
 async function storeImage(blob: Blob, options?: ImageReadOptions): Promise<UploadedImage> {
-    const storageKey = `image:${nanoid()}`;
-    const url = URL.createObjectURL(blob);
+    const storageKey = await blobStorageKey("image", blob);
+    const hadExisting = Boolean(objectUrls.has(storageKey) || (await store.getItem<Blob>(storageKey).catch(() => null)));
+    const tempUrl = URL.createObjectURL(blob);
     try {
-        const meta = await loadImageMeta(url, options);
+        const meta = await loadImageMeta(tempUrl, options);
         if (!meta) throw new Error(i18n.t("common.imageReadFailed"));
         throwIfAborted(options?.signal);
         await store.setItem(storageKey, blob);
         throwIfAborted(options?.signal);
-        objectUrls.set(storageKey, url);
+        const existingUrl = objectUrls.get(storageKey);
+        const url = existingUrl || tempUrl;
+        if (existingUrl) URL.revokeObjectURL(tempUrl);
+        else objectUrls.set(storageKey, url);
         await storeImagePreview(storageKey, blob);
         return { url, storageKey, width: meta.width, height: meta.height, bytes: blob.size, mimeType: blob.type.startsWith("image/") ? blob.type : "" };
     } catch (error) {
-        URL.revokeObjectURL(url);
-        await store.removeItem(storageKey).catch(() => undefined);
+        URL.revokeObjectURL(tempUrl);
+        if (!hadExisting) await store.removeItem(storageKey).catch(() => undefined);
         throw error;
     }
 }
@@ -178,8 +184,10 @@ export async function resolveImageUrl(storageKey?: string, fallback = "") {
     if (!storageKey) return fallback;
     const cached = objectUrls.get(storageKey);
     if (cached) return cached;
-    const blob = await store.getItem<Blob>(storageKey);
+    const blob = await getImageBlob(storageKey);
     if (!blob) return fallback;
+    const existing = objectUrls.get(storageKey);
+    if (existing) return existing;
     const url = URL.createObjectURL(blob);
     objectUrls.set(storageKey, url);
     return url;
@@ -205,7 +213,7 @@ export function peekImageUrl(storageKey?: string) {
  */
 export async function rebuildImageUrl(storageKey?: string, fallback = "") {
     if (!storageKey) return fallback;
-    const blob = await store.getItem<Blob>(storageKey);
+    const blob = await getImageBlob(storageKey);
     if (!blob) return fallback;
     const url = URL.createObjectURL(blob);
     objectUrls.set(storageKey, url);
@@ -213,7 +221,13 @@ export async function rebuildImageUrl(storageKey?: string, fallback = "") {
 }
 
 export async function getImageBlob(storageKey: string) {
-    return store.getItem<Blob>(storageKey);
+    const local = await store.getItem<Blob>(storageKey);
+    if (local) return local;
+    const remote = await fetchCloudMediaBlob(storageKey);
+    if (!remote) return null;
+    await store.setItem(storageKey, remote);
+    void storeImagePreview(storageKey, remote);
+    return remote;
 }
 
 // 缩略图按图片的 storageKey 另存一份 WebP，只放在本地 IndexedDB 里，不写进节点数据，也不参与导出和 WebDAV 同步。
@@ -342,9 +356,10 @@ export async function cleanupUnusedImages(usedData: unknown, extraKeys: Iterable
  * 共用同一个 key 的话，封面会跟着变——用户看到的就是「缩略图过段时间变成了别的图」。
  */
 export async function cloneStoredImage(storageKey: string) {
-    const blob = await store.getItem<Blob>(storageKey);
+    if (storageKey.includes(":sha256-")) return storageKey;
+    const blob = await getImageBlob(storageKey);
     if (!blob) return undefined;
-    const nextKey = `image:${nanoid()}`;
+    const nextKey = await blobStorageKey("image", blob);
     await store.setItem(nextKey, blob);
     await storeImagePreview(nextKey, blob);
     return nextKey;

@@ -1,0 +1,65 @@
+name: Deploy to Cloudflare
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "web/**"
+      - "VERSION"
+      - "CHANGELOG.md"
+      - ".github/workflows/cloudflare-deploy.yml"
+  pull_request:
+    paths:
+      - "web/**"
+      - "VERSION"
+      - "CHANGELOG.md"
+      - ".github/workflows/cloudflare-deploy.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: cloudflare-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ab021b4e0e9b346ee175521ee1808da8
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_SEND_TELEMETRY: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        working-directory: web
+        run: bun install
+
+      - name: Typecheck
+        working-directory: web
+        run: bun run typecheck
+
+      - name: Build Worker and Static Assets
+        working-directory: web
+        run: npx cf build
+
+      - name: Dry-run deploy on Pull Request
+        if: github.event_name == 'pull_request'
+        working-directory: web
+        run: npx cf deploy --prebuilt --mode production --dry-run
+
+      - name: Apply D1 schema & Deploy to Cloudflare
+        if: github.event_name != 'pull_request'
+        working-directory: web
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN secret is not set; skipping GitHub Actions deploy (use Cloudflare Workers Builds or add CLOUDFLARE_API_TOKEN in GitHub Repository Secrets)."
+            exit 0
+          fi
+          npx cf d1 query fae69453-9045-48a2-ba9d-50a0cef65773 --sql "$(cat ./migrations/0001_init.sql)"
+          npx cf deploy --prebuilt --mode production --force

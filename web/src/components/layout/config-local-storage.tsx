@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { fetchCloudUsage, startCloudLogin, type CloudUsageResponse, type SyncEntityKind } from "@/services/api/cloud-sync";
+import { clearImagePreviewCache } from "@/services/image-storage";
 import { clearAllLocalStorage, clearLocalStorageStore, readLocalStorageUsage, type LocalStorageUsage } from "@/services/local-storage-usage";
 import { useCloudSyncStore } from "@/stores/use-cloud-sync-store";
 
@@ -68,8 +69,8 @@ export function ConfigLocalStorage({ active }: { active: boolean }) {
  }, [t]);
 
  useEffect(() => {
- if (active && !usage) void refresh();
- }, [active, refresh, usage]);
+ if (active && !usage && !error && !loading) void refresh();
+ }, [active, error, loading, refresh, usage]);
 
  useEffect(() => {
  if (active && authStatus === "authenticated" && !cloudUsage && !cloudError && !cloudLoading) void refreshCloud();
@@ -81,7 +82,7 @@ export function ConfigLocalStorage({ active }: { active: boolean }) {
 
  const indexedDbBytes = usage?.contentBytes ?? 0;
  const totalRecords = usage?.databases.reduce((sum, database) => sum + database.stores.reduce((storeSum, store) => storeSum + store.records, 0), 0) ?? 0;
- const percent = usage ? Math.min(100, (usage.usage / usage.quota) * 100) : 0;
+ const percent = usage && usage.quota > 0 ? Math.min(100, (usage.usage / usage.quota) * 100) : 0;
 
  const confirmClearStore = (databaseName: string, storeName: string) => {
  const label = storeLabel(storeName, t);
@@ -97,6 +98,7 @@ export function ConfigLocalStorage({ active }: { active: boolean }) {
  setClearingTarget(key);
  try {
  await clearLocalStorageStore(databaseName, storeName);
+ if (storeName === "image_previews") clearImagePreviewCache();
  if (willReload) {
  message.success(t("config.localStorage.clearedReloading", { name: label }));
  window.location.reload();

@@ -134,7 +134,7 @@ export default function HomePage() {
                                             ))}
                                         </ul>
                                     </div>
-                                    <Link to={`/${studio.slug}`} className="studio-card-foot">
+                                    <Link to={studio.slug === "prompts" ? "/assets?tab=prompts" : `/${studio.slug}`} className="studio-card-foot">
                                         <span>{studio.action}</span>
                                         <ArrowRight aria-hidden="true" />
                                     </Link>
@@ -268,7 +268,7 @@ export default function HomePage() {
                         <Link to="/canvas">{t("navigation.canvas")}</Link>
                         <Link to="/image">{t("navigation.image")}</Link>
                         <Link to="/agent">{t("navigation.agent")}</Link>
-                        <Link to="/prompts">{t("navigation.prompts")}</Link>
+                        <Link to="/assets">{t("navigation.assets")}</Link>
                         <Link to="/changelog">{t("changelog.entry")}</Link>
                         <a href={REPO_URL} target="_blank" rel="noreferrer">
                             GitHub

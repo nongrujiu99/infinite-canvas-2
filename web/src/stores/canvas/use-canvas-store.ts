@@ -5,6 +5,8 @@ import { nanoid } from "nanoid";
 import i18n from "@/i18n";
 import { localForageStorage } from "@/lib/localforage-storage";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
+import { collectMediaStorageKeys } from "@/services/file-storage";
+import { collectImageStorageKeys } from "@/services/image-storage";
 import type { CanvasConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
 
 export type CanvasProject = {
@@ -42,26 +44,66 @@ const CANVAS_STORE_KEY = "infinite-canvas:canvas_store";
 type PersistedCanvasState = Pick<CanvasStore, "projects" | "deletedProjects">;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let queuedPersistState: PersistedCanvasState | null = null;
+let pendingPersistValue: { name: string; serialized: string } | null = null;
+
+function flushPendingCanvasPersist() {
+    if (!pendingPersistValue) return;
+    if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+    }
+    const { name, serialized } = pendingPersistValue;
+    pendingPersistValue = null;
+    void localForageStorage.setItem(name, serialized);
+}
+
+if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", flushPendingCanvasPersist);
+}
+
+/** 刷新瞬间画布尚未 hydrate 完时，直接从持久化存储兜底读取被引用的图片/媒体 key。 */
+export async function persistentCanvasStorageKeys() {
+    const keys = new Set<string>();
+    try {
+        const raw = await localForageStorage.getItem(CANVAS_STORE_KEY);
+        if (!raw) return keys;
+        const parsed = JSON.parse(raw) as StorageValue<CanvasStore>;
+        collectImageStorageKeys(parsed.state?.projects || [], keys);
+        collectMediaStorageKeys(parsed.state?.projects || [], keys);
+    } catch {
+        // 读取失败则回退内存状态
+    }
+    return keys;
+}
 
 const canvasStorage: PersistStorage<CanvasStore> = {
     getItem: async (name) => {
         const value = await localForageStorage.getItem(name);
         if (!value) return null;
-        const parsed = JSON.parse(value) as StorageValue<CanvasStore>;
-        queuedPersistState = parsed.state as PersistedCanvasState;
-        return parsed;
+        try {
+            const parsed = JSON.parse(value) as StorageValue<CanvasStore>;
+            queuedPersistState = parsed.state as PersistedCanvasState;
+            return parsed;
+        } catch {
+            return null;
+        }
     },
     setItem: (name, value) => {
         const nextState = value.state as PersistedCanvasState;
         if (queuedPersistState && queuedPersistState.projects === nextState.projects && queuedPersistState.deletedProjects === nextState.deletedProjects) return;
         queuedPersistState = nextState;
+        pendingPersistValue = { name, serialized: JSON.stringify(value) };
         if (saveTimer) clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => {
-            saveTimer = null;
-            void localForageStorage.setItem(name, JSON.stringify(value));
-        }, 400);
+        saveTimer = setTimeout(flushPendingCanvasPersist, 400);
     },
-    removeItem: (name) => localForageStorage.removeItem(name),
+    removeItem: (name) => {
+        if (saveTimer) {
+            clearTimeout(saveTimer);
+            saveTimer = null;
+        }
+        pendingPersistValue = null;
+        return localForageStorage.removeItem(name);
+    },
 };
 
 export const useCanvasStore = create<CanvasStore>()(

@@ -215,6 +215,7 @@ export const CanvasNode = React.memo(function CanvasNode({
  const target = event.target;
  if (!(target instanceof Node)) return;
  if (isEditingContent && textareaRef.current?.contains(target)) return;
+ if (target instanceof Element && target.closest("[data-canvas-resource-mention-menu]")) return;
 
  setIsEditingContent(false);
  };
@@ -223,14 +224,17 @@ export const CanvasNode = React.memo(function CanvasNode({
  return () => window.removeEventListener("pointerdown", handleOutsidePointerDown, true);
  }, [isEditingContent]);
 
- const handleResizeMove = useCallback(
- (event: MouseEvent) => {
+ const resizeLatestRef = useRef({ scale, nodeId: data.id, nodeType: data.type, onResize, onResizeEnd });
+ resizeLatestRef.current = { scale, nodeId: data.id, nodeType: data.type, onResize, onResizeEnd };
+
+ const handleResizeMove = useCallback((event: MouseEvent) => {
  if (!resizeRef.current.isResizing) return;
 
- const dx = (event.clientX - resizeRef.current.startX) / scale;
- const dy = (event.clientY - resizeRef.current.startY) / scale;
- const minWidth = data.type === CanvasNodeType.Config ? 600 : 220;
- const minHeight = data.type === CanvasNodeType.Config ? 500 : 160;
+ const { scale: currentScale, nodeId, nodeType, onResize: emitResize } = resizeLatestRef.current;
+ const dx = (event.clientX - resizeRef.current.startX) / currentScale;
+ const dy = (event.clientY - resizeRef.current.startY) / currentScale;
+ const minWidth = nodeType === CanvasNodeType.Config ? 600 : 220;
+ const minHeight = nodeType === CanvasNodeType.Config ? 500 : 160;
  const startRight = resizeRef.current.startLeft + resizeRef.current.startWidth;
  const startBottom = resizeRef.current.startTop + resizeRef.current.startHeight;
  const fromLeft = resizeRef.current.corner.includes("left");
@@ -256,20 +260,18 @@ export const CanvasNode = React.memo(function CanvasNode({
  }
  }
 
- onResize(data.id, width, height, {
+ emitResize(nodeId, width, height, {
  x: fromLeft ? startRight - width : resizeRef.current.startLeft,
  y: fromTop ? startBottom - height : resizeRef.current.startTop,
  });
- },
- [data.id, onResize, scale],
- );
+ }, []);
 
  const handleResizeUp = useCallback(() => {
  resizeRef.current.isResizing = false;
  window.removeEventListener("mousemove", handleResizeMove);
  window.removeEventListener("mouseup", handleResizeUp);
- onResizeEnd(data.id);
- }, [data.id, handleResizeMove, onResizeEnd]);
+ resizeLatestRef.current.onResizeEnd(resizeLatestRef.current.nodeId);
+ }, [handleResizeMove]);
 
  const handleResizeMouseDown = (event: React.MouseEvent, corner: ResizeCorner) => {
  event.stopPropagation();
@@ -633,7 +635,7 @@ function TextContent({ node, theme, isEditingContent, textareaRef, mentionRefere
  <button
  type="button"
  className="flex h-8 items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold shadow-[0_6px_18px_rgba(24,25,56,.12)] backdrop-blur-md transition hover:scale-[1.02]"
- style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }}
+ style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
  aria-label={batchExpanded ? t("canvas.node.textBatchExpanded") : t("canvas.node.textBatchCollapsed")}
  onClick={(event) => {
  event.stopPropagation();
@@ -856,7 +858,7 @@ function ImageContent({
  <button
  type="button"
  className="absolute right-2.5 top-2.5 z-30 flex h-8 items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold shadow-[0_6px_18px_rgba(24,25,56,.16)] backdrop-blur-md transition hover:scale-[1.02]"
- style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }}
+ style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
  aria-label={batchExpanded ? t("canvas.node.batchExpanded") : t("canvas.node.batchCollapsed")}
  onClick={(event) => {
  event.stopPropagation();
@@ -926,15 +928,15 @@ function ExpandedImageCard({ node, image, index, scale, onView, onSetPrimary, on
  {image.content ? <img src={source} alt={node.title} draggable={false} className="pointer-events-none h-full w-full select-none object-contain"  loading="lazy" decoding="async"/> : <ImageSlotStatus image={image} />}
  {image.content ? (
  <div className="pointer-events-none absolute inset-x-2 top-2 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover/node:pointer-events-auto group-hover/node:opacity-100">
- <button type="button" className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-1.5 text-xs font-medium shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }} title={t("common.download")} onClick={(event) => (event.stopPropagation(), onDownload())}>
+ <button type="button" className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-1.5 text-xs font-medium shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} title={t("common.download")} onClick={(event) => (event.stopPropagation(), onDownload())}>
  <Download className="size-3 shrink-0" />
  <span className="truncate">{t("common.download")}</span>
  </button>
- <button type="button" className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-1.5 text-xs font-medium shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }} title={t("canvas.node.createCopy")} onClick={(event) => (event.stopPropagation(), onDuplicate())}>
+ <button type="button" className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-1.5 text-xs font-medium shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} title={t("canvas.node.createCopy")} onClick={(event) => (event.stopPropagation(), onDuplicate())}>
  <Copy className="size-3 shrink-0" />
  <span className="truncate">{t("canvas.node.createCopy")}</span>
  </button>
- <button type="button" className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-1.5 text-xs font-medium shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }} title={t("canvas.node.setPrimary")} onClick={(event) => (event.stopPropagation(), onSetPrimary())}>
+ <button type="button" className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-1.5 text-xs font-medium shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} title={t("canvas.node.setPrimary")} onClick={(event) => (event.stopPropagation(), onSetPrimary())}>
  <Star className="size-3 shrink-0" style={{ color: theme.canvas.selectionStroke }} />
  <span className="truncate">{t("canvas.node.setPrimary")}</span>
  </button>

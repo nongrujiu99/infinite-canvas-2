@@ -330,7 +330,7 @@ function readApiErrorMessage(value: unknown): string {
             const parsed = JSON.parse(value);
             const inner = readApiErrorMessage(parsed) || value;
             // Treat an empty parsed object such as "{}" as having no useful message.
-            if (inner === value && typeof parsed === "object" && Object.keys(parsed).length === 0) return "";
+            if (inner === value && parsed && typeof parsed === "object" && Object.keys(parsed).length === 0) return "";
             return inner;
         } catch {
             // Detect HTML error pages.
@@ -761,6 +761,7 @@ async function requestChatCompletionsStreaming(config: AiConfig, body: Record<st
         body: JSON.stringify({ ...body, stream: true }),
         signal: options?.signal,
     }).catch((error) => {
+        if (error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError")) throw error;
         throw new Error(readFetchNetworkError(error, apiText("requestFailed")));
     });
     if (!response.ok) {
@@ -778,6 +779,57 @@ async function requestChatCompletionsStreaming(config: AiConfig, body: Record<st
     let text = "";
     let thinking = "";
     const toolCallMap = new Map<number, { id: string; function: { name: string; arguments: string } }>();
+    const consumeLine = (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith("data:")) return;
+        const data = trimmed.slice(5).trim();
+        if (data === "[DONE]") return;
+        try {
+            const event = JSON.parse(data) as Record<string, unknown>;
+            const choices = (event.choices as Array<Record<string, unknown>>) || [];
+            const delta = choices[0]?.delta as Record<string, unknown> | undefined;
+            // 推理模型（如 deepseek-r1 系列）通过 reasoning_content 流式返回思考过程，捕获并透出
+            const reasoning = delta?.reasoning_content ?? delta?.reasoning;
+            if (typeof reasoning === "string" && reasoning) {
+                thinking += reasoning;
+                onThinking?.(thinking);
+            }
+            if (delta?.content && typeof delta.content === "string") {
+                text += delta.content;
+                onDelta?.(text);
+            }
+            const deltaToolCalls = delta?.tool_calls as Array<Record<string, unknown>> | undefined;
+            if (Array.isArray(deltaToolCalls)) {
+                for (const tc of deltaToolCalls) {
+                    const index = (tc.index as number) ?? 0;
+                    const func = tc.function as Record<string, unknown> | undefined;
+                    let entry = toolCallMap.get(index);
+                    if (!entry) {
+                        entry = { id: (tc.id as string) || nanoid(), function: { name: "", arguments: "" } };
+                        toolCallMap.set(index, entry);
+                    }
+                    if (func?.name && typeof func.name === "string") entry.function.name = func.name;
+                    if (func?.arguments && typeof func.arguments === "string") entry.function.arguments += func.arguments;
+                }
+            }
+            const finishReason = choices[0]?.finish_reason as string | undefined;
+            if (finishReason === "tool_calls" && toolCallMap.size === 0) {
+                const message = choices[0]?.message as Record<string, unknown> | undefined;
+                const calls = (message?.tool_calls as Array<Record<string, unknown>>) || [];
+                for (const call of calls) {
+                    const func = call.function as Record<string, unknown> | undefined;
+                    if (func?.name && typeof func.arguments === "string") {
+                        toolCallMap.set(toolCallMap.size, {
+                            id: (call.id as string) || nanoid(),
+                            function: { name: func.name as string, arguments: func.arguments as string },
+                        });
+                    }
+                }
+            }
+        } catch {
+            // Ignore malformed SSE chunks
+        }
+    };
     try {
         for (;;) {
             const { done, value } = await reader.read();
@@ -785,62 +837,19 @@ async function requestChatCompletionsStreaming(config: AiConfig, body: Record<st
             buffer += decoder.decode(value, { stream: true });
             const lines = buffer.split("\n");
             buffer = lines.pop() || "";
-            for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed || !trimmed.startsWith("data:")) continue;
-                const data = trimmed.slice(5).trim();
-                if (data === "[DONE]") continue;
-                try {
-                    const event = JSON.parse(data) as Record<string, unknown>;
-                    const choices = (event.choices as Array<Record<string, unknown>>) || [];
-                    const delta = choices[0]?.delta as Record<string, unknown> | undefined;
-                    // 推理模型（如 deepseek-r1 系列）通过 reasoning_content 流式返回思考过程，捕获并透出
-                    const reasoning = delta?.reasoning_content ?? delta?.reasoning;
-                    if (typeof reasoning === "string" && reasoning) {
-                        thinking += reasoning;
-                        onThinking?.(thinking);
-                    }
-                    if (delta?.content && typeof delta.content === "string") {
-                        text += delta.content;
-                        onDelta?.(text);
-                    }
-                    const deltaToolCalls = delta?.tool_calls as Array<Record<string, unknown>> | undefined;
-                    if (Array.isArray(deltaToolCalls)) {
-                        for (const tc of deltaToolCalls) {
-                            const index = (tc.index as number) ?? 0;
-                            const func = tc.function as Record<string, unknown> | undefined;
-                            let entry = toolCallMap.get(index);
-                            if (!entry) {
-                                entry = { id: (tc.id as string) || nanoid(), function: { name: "", arguments: "" } };
-                                toolCallMap.set(index, entry);
-                            }
-                            if (func?.name && typeof func.name === "string") entry.function.name = func.name;
-                            if (func?.arguments && typeof func.arguments === "string") entry.function.arguments += func.arguments;
-                        }
-                    }
-                    const finishReason = choices[0]?.finish_reason as string | undefined;
-                    if (finishReason === "tool_calls" && toolCallMap.size === 0) {
-                        const message = choices[0]?.message as Record<string, unknown> | undefined;
-                        const calls = (message?.tool_calls as Array<Record<string, unknown>>) || [];
-                        for (const call of calls) {
-                            const func = call.function as Record<string, unknown> | undefined;
-                            if (func?.name && typeof func.arguments === "string") {
-                                toolCallMap.set(toolCallMap.size, {
-                                    id: (call.id as string) || nanoid(),
-                                    function: { name: func.name as string, arguments: func.arguments as string },
-                                });
-                            }
-                        }
-                    }
-                } catch {
-                    // Ignore malformed SSE chunks
-                }
-            }
+            for (const line of lines) consumeLine(line);
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+            for (const line of buffer.split("\n")) consumeLine(line);
         }
     } catch (error) {
+        if (error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError")) throw error;
         // 流式读取过程中连接被中断（代理断连/上游关闭）时，reader.read() 也会抛 TypeError: Failed to fetch，
         // 统一转成可读文案，避免裸英文报错冒泡到 UI。
         throw new Error(readFetchNetworkError(error, apiText("requestFailed")));
+    } finally {
+        reader.releaseLock();
     }
     const toolCalls = Array.from(toolCallMap.values()).map((entry) => ({ ...entry, type: "function" as const }));
     return { content: text, toolCalls };
@@ -873,6 +882,7 @@ async function requestStreamingResponse(config: AiConfig, body: Record<string, u
         body: JSON.stringify({ ...body, stream: true }),
         signal: options?.signal,
     }).catch((error) => {
+        if (error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError")) throw error;
         throw new Error(readFetchNetworkError(error, apiText("requestFailed")));
     });
     if (!response.ok) throw new Error(await readFetchError(response, apiText("requestFailed")));
@@ -895,8 +905,11 @@ async function requestStreamingResponse(config: AiConfig, body: Record<string, u
         consumeResponseStreamText(state, decoder.decode(), onDelta, true);
         if (state.error) throw new Error(state.error);
     } catch (error) {
+        if (error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError")) throw error;
         if (error instanceof Error && error.message === state.error) throw error;
         throw new Error(readFetchNetworkError(error, apiText("requestFailed")));
+    } finally {
+        reader.releaseLock();
     }
     if (!state.payload) return { content: state.text, toolCalls: [] };
     validateResponsePayload(state.payload);
@@ -1090,6 +1103,7 @@ async function requestGeminiStreamingResponse(config: AiConfig, body: Record<str
         body: JSON.stringify(body),
         signal: options?.signal,
     }).catch((error) => {
+        if (error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError")) throw error;
         throw new Error(readFetchNetworkError(error, apiText("requestFailed")));
     });
     if (!response.ok) {
@@ -1115,8 +1129,11 @@ async function requestGeminiStreamingResponse(config: AiConfig, body: Record<str
         consumeGeminiStreamText(state, decoder.decode(), onDelta, onThinking, true);
         if (state.error) throw new Error(state.error);
     } catch (error) {
+        if (error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError")) throw error;
         if (error instanceof Error && error.message === state.error) throw error;
         throw new Error(readFetchNetworkError(error, apiText("requestFailed")));
+    } finally {
+        reader.releaseLock();
     }
     return { content: state.text, toolCalls: state.toolCalls };
 }
@@ -1144,7 +1161,13 @@ function consumeGeminiStreamBlock(block: string, state: GeminiStreamState, onDel
         .join("\n")
         .trim();
     if (!data || data === "[DONE]") return;
-    const result = parseGeminiToolResponse(JSON.parse(data) as GeminiPayload);
+    let payload: GeminiPayload;
+    try {
+        payload = JSON.parse(data) as GeminiPayload;
+    } catch {
+        return;
+    }
+    const result = parseGeminiToolResponse(payload);
     if (result.thinking) {
         state.thinking = (state.thinking || "") + result.thinking;
         onThinking?.(state.thinking);
@@ -1326,9 +1349,11 @@ async function requestGeminiImages(config: AiConfig, prompt: string, references:
     const images: Array<{ id: string; dataUrl: string }> = [];
     let firstError: unknown;
     for (let index = 0; index < count; index += 1) {
+        if (options?.signal?.aborted) break;
         try {
             images.push(...(await requestGeminiImagesOnceWithFallback(config, prompt, references, options)));
         } catch (error) {
+            if (options?.signal?.aborted) throw error;
             firstError ??= error;
         }
     }

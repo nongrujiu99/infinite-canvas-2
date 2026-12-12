@@ -501,6 +501,7 @@ function InfiniteCanvasPage() {
 
  useEffect(() => {
  if (!hydrated) return;
+ let cancelled = false;
  setProjectLoaded(false);
  const project = openProject(projectId);
  if (!project) {
@@ -510,6 +511,7 @@ function InfiniteCanvasPage() {
 
  const restore = async () => {
  const restoredNodes = (await hydrateCanvasImages(resetInterruptedGeneration(project.nodes))).map((node) => node.type === CanvasNodeType.Config ? { ...node, width: Math.max(node.width, NODE_DEFAULT_SIZE[CanvasNodeType.Config].width), height: Math.max(node.height, NODE_DEFAULT_SIZE[CanvasNodeType.Config].height) } : node);
+ if (cancelled) return;
  const restoredConnections = normalizeCanvasConnections(restoredNodes, project.connections);
  setNodes(restoredNodes);
  setConnections(restoredConnections);
@@ -531,6 +533,15 @@ function InfiniteCanvasPage() {
  setProjectLoaded(true);
  };
  void restore();
+ return () => {
+ cancelled = true;
+ generationRequestsRef.current.forEach((request) => request.controller.abort());
+ generationRequestsRef.current.clear();
+ if (rafRef.current) {
+ cancelAnimationFrame(rafRef.current);
+ rafRef.current = null;
+ }
+ };
  }, [hydrated, navigate, openProject, projectId]);
 
  useEffect(() => {
@@ -781,14 +792,12 @@ function InfiniteCanvasPage() {
 
  const viewBounds = useMemo(() => {
  const padding = 280;
- const rect = containerRef.current?.getBoundingClientRect();
- const width = rect?.width || size.width;
- const height = rect?.height || size.height;
+ const width = size.width;
+ const height = size.height;
  const left = -viewport.x / viewport.k - padding;
  const top = -viewport.y / viewport.k - padding;
  return { left, top, right: left + width / viewport.k + padding * 2, bottom: top + height / viewport.k + padding * 2 };
- // `nodes` keeps the container rect re-read on node changes, matching the previous behaviour when the container resizes without a size update.
- }, [nodes, size.height, size.width, viewport.k, viewport.x, viewport.y]);
+ }, [size.height, size.width, viewport.k, viewport.x, viewport.y]);
 
  const visibleNodes = useMemo(
  () => nodes.filter((node) => node.position.x + node.width > viewBounds.left && node.position.x < viewBounds.right && node.position.y + node.height > viewBounds.top && node.position.y < viewBounds.bottom),
@@ -1329,7 +1338,7 @@ function InfiniteCanvasPage() {
  const handleNodeMouseDown = useCallback((event: ReactMouseEvent, nodeId: string) => {
  event.stopPropagation();
  const target = event.target instanceof Element ? event.target : null;
- if (target?.closest("button,input,textarea,select,[contenteditable='true'],[role='combobox'],[role='option'],.ant-select-dropdown")) {
+ if (target?.closest("button,input,textarea,select,[contenteditable='true'],[role='combobox'],[role='option'],.ant-select,.ant-select-dropdown,.ant-switch,.ant-input-number,.ant-segmented")) {
  pendingSelectionRef.current = null;
  return;
  }
@@ -1893,7 +1902,7 @@ function InfiniteCanvasPage() {
  }));
  handleConfigNodeChange(nodeId, { generationMode: mode });
  },
- [handleConfigNodeChange],
+ [handleConfigNodeChange, message, runningNodeId, t],
  );
 
  // 反推只要一个节点：图片 → 文本节点一条线，指令存在节点自己的 prompt 里，建完自动开跑，
@@ -3708,11 +3717,26 @@ function InfiniteCanvasPage() {
  return ids;
  }, [nodes, connections]);
 
+ const handleViewportChange = useCallback((next: ViewportTransform) => {
+ setViewport(next);
+ setContextMenu(null);
+ setCanvasCreateMenu(null);
+ }, []);
+
+ const handleNodeUpload = useCallback((targetNode: CanvasNodeData) => {
+ handleUploadRequest(targetNode.id);
+ }, [handleUploadRequest]);
+
+ const handleSidePanelPreviewNode = useCallback((nodeId: string) => {
+ setPreviewImageId(null);
+ setPreviewNodeId(nodeId);
+ }, []);
+
  if (!projectLoaded) return <CanvasRefreshShell />;
 
  return (
  <main className="flex h-full min-h-0 overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>
- <CanvasSidePanel nodes={nodes} selectedNodeIds={selectedNodeIds} onFocusNode={focusNode} onPreviewNode={setPreviewNodeId} onInsertAsset={handleAssetInsert} />
+ <CanvasSidePanel nodes={nodes} selectedNodeIds={selectedNodeIds} onFocusNode={focusNode} onPreviewNode={handleSidePanelPreviewNode} onInsertAsset={handleAssetInsert} />
  <section className="relative min-w-0 flex-1 overflow-hidden">
  <CanvasTopBar
  title={currentProject?.title || t("canvas.projectPage.untitledCanvas")}
@@ -3739,11 +3763,7 @@ function InfiniteCanvasPage() {
  viewport={viewport}
  tool={canvasTool}
  backgroundMode={backgroundMode}
- onViewportChange={(next) => {
- setViewport(next);
- setContextMenu(null);
- setCanvasCreateMenu(null);
- }}
+ onViewportChange={handleViewportChange}
  onCanvasMouseDown={(event) => {
  if (!referencePickerNodeId) handleCanvasMouseDown(event);
  }}
@@ -3793,7 +3813,7 @@ function InfiniteCanvasPage() {
  isGroupDropTarget={dropTargetGroupId === node.id}
  batchExpanded={expandedBatchNodeIds.has(node.id)}
  mentionReferences={mentionReferencesByNodeId.get(node.id) || EMPTY_REFERENCES}
- renderNodeContent={renderNodeContentPanel}
+ renderNodeContent={node.type === CanvasNodeType.Config || node.type === CanvasNodeType.Operation ? renderNodeContentPanel : undefined}
  onMouseDown={handleNodeMouseDown}
  onSelectCapture={handleNodeSelectCapture}
  onHoverStart={handleNodeHoverStart}
@@ -3812,7 +3832,7 @@ function InfiniteCanvasPage() {
  onDeleteBatchImage={deleteBatchImage}
  onRetry={handleNodeRetry}
  onViewImage={handleNodeViewImage}
- onUpload={(targetNode) => handleUploadRequest(targetNode.id)}
+ onUpload={handleNodeUpload}
  onDownload={downloadNodeImage}
  onMaskEdit={openMaskEditForNode}
  onSavePromptTemplate={openSavePromptTemplate}
@@ -3994,7 +4014,10 @@ function InfiniteCanvasPage() {
  title={t("canvas.projectPage.imageDetails")}
  open={Boolean(previewContent)}
  centered
- onCancel={() => setPreviewNodeId(null)}
+ onCancel={() => {
+ setPreviewNodeId(null);
+ setPreviewImageId(null);
+ }}
  footer={null}
  width="auto"
  styles={{ body: { padding: 0, display: "flex", justifyContent: "center", alignItems: "center", maxHeight: "80vh" } }}

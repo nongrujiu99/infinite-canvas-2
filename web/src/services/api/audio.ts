@@ -64,6 +64,13 @@ export async function requestAudioGeneration(config: AiConfig, prompt: string, o
         await assertAudioBlob(response.data);
         return response.data.type.startsWith("audio/") ? response.data : new Blob([response.data], { type: audioMimeType(format) });
     } catch (error) {
+        if (axios.isAxiosError(error) && error.response?.data instanceof Blob) {
+            try {
+                error.response.data = await error.response.data.text();
+            } catch {
+                // 忽略读取失败
+            }
+        }
         throw new Error(readAxiosError(error, apiText("audioGenerationFailed")));
     }
 }
@@ -78,7 +85,9 @@ async function audioScriptBlob(result: unknown, format: string): Promise<Blob> {
     }
     if (!source) throw new Error(apiText("scriptNoAudio"));
     const url = source.startsWith("data:") || /^https?:/i.test(source) ? source : `data:${audioMimeType(format)};base64,${normalizeBase64(source)}`;
-    const blob = await (await fetch(withLocalProxy(url))).blob();
+    const response = await fetch(withLocalProxy(url));
+    if (!response.ok) throw new Error(apiText("audioGenerationFailed"));
+    const blob = await response.blob();
     return blob.type.startsWith("audio/") ? blob : new Blob([blob], { type: audioMimeType(format) });
 }
 
@@ -112,7 +121,7 @@ function readApiErrorMessage(value: unknown): string {
         try {
             const parsed = JSON.parse(value);
             const inner = readApiErrorMessage(parsed) || value;
-            if (inner === value && typeof parsed === "object" && Object.keys(parsed).length === 0) return "";
+            if (inner === value && parsed && typeof parsed === "object" && Object.keys(parsed).length === 0) return "";
             return inner;
         } catch {
             if (/<[a-z][\s\S]*>/i.test(value)) return apiText("htmlError", { preview: `${value.slice(0, 80)}...` });

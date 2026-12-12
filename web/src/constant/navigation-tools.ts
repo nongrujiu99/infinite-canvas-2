@@ -1,4 +1,4 @@
-import { FileText, Maximize2, MessageSquare, ShoppingBag } from "lucide-react";
+import { FolderOpen, Maximize2, MessageSquare, ShoppingBag } from "lucide-react";
 
 export const navigationTools = [
     {
@@ -14,8 +14,8 @@ export const navigationTools = [
         icon: MessageSquare,
     },
     {
-        slug: "prompts",
-        icon: FileText,
+        slug: "assets",
+        icon: FolderOpen,
     },
 ] as const;
 

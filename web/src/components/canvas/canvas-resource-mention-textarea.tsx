@@ -202,7 +202,7 @@ function MentionHighlightText({ value, labels, placeholder, theme }: { value: st
  <>
  {value.split(pattern).map((part, index) =>
  labels.includes(part) ? (
- <span key={`${part}-${index}`} className="rounded-lg border px-1 py-0.5 font-medium" style={{ background: theme.canvas.selectionFill, borderColor: `color-mix(in srgb, ${theme.node.activeStroke} 30%, transparent)`, color: theme.toolbar.activeText }}>
+ <span key={`${part}-${index}`} className="rounded-lg border px-1 py-0.5 font-medium" style={{ background: theme.canvas.selectionFill, borderColor: `color-mix(in srgb, ${theme.node.activeStroke} 30%, transparent)`, color: theme.node.activeStroke }}>
  {part}
  </span>
  ) : (
@@ -244,10 +244,12 @@ function MentionMenu({ textarea, caretIndex, references, activeIndex, theme, onS
  return createPortal(
  <div
  data-canvas-resource-mention-menu="true"
+ data-canvas-no-zoom
  className="fixed z-[120] max-h-56 w-64 overflow-y-auto rounded-xl border p-1 shadow-2xl backdrop-blur-md"
  style={{ left, top, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
  onPointerDown={stopCanvasInteraction}
  onMouseDown={stopCanvasInteraction}
+ onWheel={(event) => event.stopPropagation()}
  onClick={(event) => event.stopPropagation()}
  >
  {references.map((reference, index) => (

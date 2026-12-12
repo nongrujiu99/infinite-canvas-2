@@ -10,7 +10,14 @@ const store = localforage.createInstance({ name: "infinite-canvas", storeName: "
 const objectUrls = new Map<string, string>();
 
 export async function uploadMediaFile(input: string | Blob, prefix = "file"): Promise<UploadedFile> {
-    const blob = typeof input === "string" ? await (await fetch(withLocalProxy(input))).blob() : input;
+    let blob: Blob;
+    if (typeof input === "string") {
+        const response = await fetch(withLocalProxy(input));
+        if (!response.ok) throw new Error(`Media fetch failed (${response.status})`);
+        blob = await response.blob();
+    } else {
+        blob = input;
+    }
     const storageKey = await blobStorageKey(prefix, blob);
     await store.setItem(storageKey, blob);
     const cachedUrl = objectUrls.get(storageKey);
@@ -44,8 +51,10 @@ export async function getMediaBlob(storageKey: string) {
 
 export async function setMediaBlob(storageKey: string, blob: Blob) {
     await store.setItem(storageKey, blob);
+    const previous = objectUrls.get(storageKey);
     const url = URL.createObjectURL(blob);
     objectUrls.set(storageKey, url);
+    if (previous && previous !== url) URL.revokeObjectURL(previous);
     return url;
 }
 
@@ -67,7 +76,7 @@ export async function cleanupUnusedMedia(usedData: unknown, extraKeys: Iterable<
     await store.iterate((_value, key) => {
         if (!usedKeys.has(key)) unused.push(key);
     });
-    await Promise.all(unused.map((key) => store.removeItem(key)));
+    await deleteStoredMedia(unused);
 }
 
 export function collectMediaStorageKeys(value: unknown, keys = new Set<string>()) {

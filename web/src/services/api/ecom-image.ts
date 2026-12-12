@@ -473,6 +473,7 @@ async function requestPerCount(
 async function runEndpoint(
     endpoint: EcomImageEndpoint,
     config: AiConfig,
+    sourceConfig: AiConfig,
     prompt: string,
     references: ReferenceImage[],
     signal?: AbortSignal,
@@ -482,10 +483,11 @@ async function runEndpoint(
     // 批量端点（edits / generations）一次要 N 张，拿回几张就是几张：少的那部分算失败，
     // 上层据此提示「只出了一部分」，不再静默当成全部成功。
     if (endpoint === "edits" || endpoint === "generations") {
+        // 传入保留 channelId:: 前缀的 sourceConfig，避免多渠道存在同名模型时二次解析打错渠道
         const raw =
             endpoint === "edits"
-                ? await requestEdit(config, prompt, references, { signal, mask })
-                : await requestGeneration(config, prompt, { signal, references });
+                ? await requestEdit(sourceConfig, prompt, references, { signal, mask })
+                : await requestGeneration(sourceConfig, prompt, { signal, references });
         const delivered: EcomImageOutput[] = [];
         let saveFailed = 0;
         let firstError: unknown;
@@ -524,9 +526,10 @@ export async function requestEcomImage(
     const candidates = candidateEndpoints(requestConfig, model, hasReferences);
     const failures: string[] = [];
 
+    const sourceConfig = { ...config, model };
     for (const endpoint of candidates) {
         try {
-            const result = await runEndpoint(endpoint, requestConfig, prompt, references, options?.signal, options?.onImage, options?.mask);
+            const result = await runEndpoint(endpoint, requestConfig, sourceConfig, prompt, references, options?.signal, options?.onImage, options?.mask);
             if (!result.images.length) {
                 failures.push(`${ECOM_ENDPOINT_LABEL[endpoint]}: ${i18n.t("studio.generate.emptyResult")}`);
                 continue;

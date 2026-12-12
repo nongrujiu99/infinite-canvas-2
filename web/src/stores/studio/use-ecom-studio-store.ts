@@ -673,19 +673,26 @@ async function restoreResultUrls() {
         useEcomStudioStore.setState({ resultsReady: true });
         return;
     }
-    const entries = await Promise.all(
-        current.map(async (item): Promise<[string, string]> => [item.id, item.storageKey ? await resolveImageUrl(item.storageKey, item.dataUrl) : item.dataUrl]),
-    );
-    const urlById = new Map(entries);
-    // 按当前最新 results 合并，避免还原期间用户删除 / 清空 / 新增的结果被旧快照覆盖
-    useEcomStudioStore.setState((state) => ({
-        results: state.results.map((item) => {
-            if (item.dataUrl) return item;
-            const resolved = urlById.get(item.id);
-            return resolved ? { ...item, dataUrl: resolved } : item;
-        }),
-        resultsReady: true,
-    }));
+    try {
+        const entries = await Promise.all(
+            current.map(async (item): Promise<[string, string]> => [
+                item.id,
+                item.storageKey ? await resolveImageUrl(item.storageKey, item.dataUrl).catch(() => item.dataUrl) : item.dataUrl,
+            ]),
+        );
+        const urlById = new Map(entries);
+        // 按当前最新 results 合并，避免还原期间用户删除 / 清空 / 新增的结果被旧快照覆盖
+        useEcomStudioStore.setState((state) => ({
+            results: state.results.map((item) => {
+                if (item.dataUrl) return item;
+                const resolved = urlById.get(item.id);
+                return resolved ? { ...item, dataUrl: resolved } : item;
+            }),
+            resultsReady: true,
+        }));
+    } catch {
+        useEcomStudioStore.setState({ resultsReady: true });
+    }
 }
 
 /**

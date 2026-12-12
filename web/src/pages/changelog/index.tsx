@@ -90,7 +90,7 @@ export default function ChangelogPage() {
                                         </>
                                     ) : (
                                         <button type="button" className="group flex w-full items-center gap-3 text-left transition-colors sm:pl-[68px]" onClick={() => setExpanded((list) => [...list, release.version])}>
-                                            <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground transition-colors group-hover:text-foreground">{plain(release.items[0].content)}</span>
+                                            <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground transition-colors group-hover:text-foreground">{plain(release.items[0]?.content ?? "")}</span>
                                             <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground/70">{release.items.length}</span>
                                             <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
                                         </button>

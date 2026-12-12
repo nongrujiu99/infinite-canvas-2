@@ -121,7 +121,7 @@ export async function fetchCloudMediaBlob(storageKey: string): Promise<Blob | nu
 
 export async function uploadCloudMediaBlob(storageKey: string, blob: Blob): Promise<"uploaded" | "oversized"> {
     if (blob.size > MAX_MEDIA_UPLOAD_BYTES) return "oversized";
-    await withConcurrencySlot(async () => {
+    return await withConcurrencySlot<"uploaded" | "oversized">(async () => {
         const response = await fetchWithTimeoutAndRetry(
             cloudMediaUrl(storageKey),
             {
@@ -133,10 +133,10 @@ export async function uploadCloudMediaBlob(storageKey: string, blob: Blob): Prom
             },
             MEDIA_TRANSFER_TIMEOUT_MS,
         );
-        if (response.status === 413) return;
+        if (response.status === 413) return "oversized";
         if (!response.ok) {
             throw new Error(`Upload media failed (${response.status})`);
         }
+        return "uploaded";
     });
-    return "uploaded";
 }

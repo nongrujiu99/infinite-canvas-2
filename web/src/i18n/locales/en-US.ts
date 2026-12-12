@@ -176,6 +176,9 @@ export default {
         end: "You've reached the end",
         tagsMore: "Show {{count}} more tags",
         tagsCollapse: "Collapse tags",
+        create: "New prompt",
+        uploadCover: "Upload cover (optional)",
+        changeCover: "Change cover",
         export: "Export library",
         import: "Import library",
         exported: "Exported {{count}} prompts with cover images",
@@ -188,6 +191,9 @@ export default {
     },
     assets: {
         title: "My Assets",
+        summary: "{{materials}} materials · {{prompts}} prompts",
+        tabs: { materials: "Materials", prompts: "Prompts" },
+        uploadMaterial: "Upload material",
         description: "Save frequently used text and images, then find them quickly by type, title, or tag.",
         search: "Search titles, content, tags, or sources",
         type: "Type",
@@ -206,7 +212,7 @@ export default {
         importFailed: "Import failed. Select a valid asset package.",
         deleted: "Asset deleted",
         packageName: "my-assets.zip",
-        kinds: { text: "Text", image: "Image", video: "Video" },
+        kinds: { text: "Text", image: "Image", video: "Video", audio: "Audio" },
         fields: {
             title: "Title",
             titleRequired: "Enter a title",
@@ -1426,6 +1432,8 @@ export default {
         },
         channelEditor: {
             title: "Edit provider",
+            advanced: "Advanced settings",
+            back: "Back to providers",
             name: "Provider name",
             namePlaceholder: "e.g. OpenAI official / Relay A",
             protocol: "Protocol",

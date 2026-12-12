@@ -247,7 +247,7 @@ export function CanvasConfigNodePanel({ node, nodes, inputs, connectedNodes, inv
  {requiresImageEditModel && !compatibleImageModels.length ? <div className="mb-2 shrink-0 text-xs leading-4 text-red-500">{t("canvas.editors.noCompatibleEditModel")}</div> : null}
 
  {mode !== "text" ? (
- <div className="canvas-generation-settings shrink-0 cursor-default rounded-xl px-2.5 py-2" style={{ background: theme.node.fill }}>
+ <div className="canvas-generation-settings shrink-0 cursor-default rounded-xl px-2.5 py-2" style={{ background: theme.node.fill }} onMouseDown={(event) => event.stopPropagation()}>
  <CompactGenerationSettings mode={mode} config={config} settings={settings} onChange={updateSettings} />
  </div>
  ) : null}

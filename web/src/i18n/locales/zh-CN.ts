@@ -176,6 +176,9 @@ export default {
         loading: "加载中...",
         loadMore: "继续向下滚动加载更多",
         end: "已经到底了",
+        create: "新建提示词",
+        uploadCover: "上传封面图（可选）",
+        changeCover: "更换封面",
         export: "导出提示词库",
         import: "导入提示词库",
         exported: "已导出 {{count}} 条提示词（含封面图）",
@@ -188,6 +191,9 @@ export default {
     },
     assets: {
         title: "我的资产",
+        summary: "共 {{materials}} 个素材 · {{prompts}} 条提示词",
+        tabs: { materials: "素材", prompts: "提示词" },
+        uploadMaterial: "上传素材",
         description: "收藏常用文本和图片，按类型、标题和标签快速查找。",
         search: "搜索标题、内容、标签或来源",
         type: "类型",
@@ -206,7 +212,7 @@ export default {
         importFailed: "导入失败，请选择有效的资产压缩包",
         deleted: "资产已删除",
         packageName: "我的资产.zip",
-        kinds: { text: "文本", image: "图片", video: "视频" },
+        kinds: { text: "文本", image: "图片", video: "视频", audio: "音频" },
         fields: {
             title: "标题",
             titleRequired: "请输入标题",

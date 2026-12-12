@@ -3,8 +3,13 @@ export type IndexedDbDatabaseUsage = { name: string; version: number; bytes: num
 export type LocalStorageUsage = { usage: number; quota: number; contentBytes: number; databases: IndexedDbDatabaseUsage[] };
 
 export async function readLocalStorageUsage(): Promise<LocalStorageUsage> {
-    const [estimate, database] = await Promise.all([navigator.storage.estimate(), readDatabaseUsage("infinite-canvas")]);
-    return { usage: estimate.usage!, quota: estimate.quota!, contentBytes: database.bytes, databases: [database] };
+    const [estimate, database] = await Promise.all([
+        typeof navigator !== "undefined" && navigator.storage?.estimate
+            ? navigator.storage.estimate().catch(() => ({ usage: 0, quota: 0 }))
+            : Promise.resolve({ usage: 0, quota: 0 }),
+        readDatabaseUsage("infinite-canvas"),
+    ]);
+    return { usage: Number(estimate.usage || 0), quota: Number(estimate.quota || 0), contentBytes: database.bytes, databases: [database] };
 }
 
 export function clearLocalStorageStore(databaseName: string, storeName: string) {
@@ -90,9 +95,23 @@ function readStoreUsage(store: IDBObjectStore) {
     });
 }
 
-function valueBytes(value: unknown) {
+export function estimateStoredValueBytes(value: unknown): number {
+    if (value == null) return 0;
     if (value instanceof Blob) return value.size;
     if (value instanceof ArrayBuffer) return value.byteLength;
     if (ArrayBuffer.isView(value)) return value.byteLength;
-    return new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value)).byteLength;
+    if (typeof value === "string") return new TextEncoder().encode(value).byteLength;
+    if (Array.isArray(value)) return value.reduce<number>((sum, item) => sum + estimateStoredValueBytes(item), 2);
+    if (typeof value === "object") {
+        let total = 2;
+        for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+            total += new TextEncoder().encode(key).byteLength + 3 + estimateStoredValueBytes(item);
+        }
+        return total;
+    }
+    return new TextEncoder().encode(String(value)).byteLength;
+}
+
+function valueBytes(value: unknown) {
+    return estimateStoredValueBytes(value);
 }

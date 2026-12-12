@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { App, Empty, Input, Popconfirm, Select, Tag } from "antd";
 import { Check, ChevronRight, Download, Eye, FileText, Image as ImageIcon, ListChecks, Music2, Plus, Search, Settings2, SlidersHorizontal, Square, Trash2, Type, Video } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
@@ -62,8 +62,19 @@ export function CanvasSidePanel({ nodes, selectedNodeIds, onFocusNode, onPreview
  const setWidth = useCanvasSidePanelStore((state) => state.setWidth);
  const [resizing, setResizing] = useState(false);
 
+ const resizeAbortRef = useRef<AbortController | null>(null);
+
+ useEffect(() => {
+ return () => {
+ resizeAbortRef.current?.abort();
+ };
+ }, []);
+
  const startResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
  event.preventDefault();
+ resizeAbortRef.current?.abort();
+ const controller = new AbortController();
+ resizeAbortRef.current = controller;
  const startX = event.clientX;
  const startWidth = width;
  let nextWidth = startWidth;
@@ -73,13 +84,14 @@ export function CanvasSidePanel({ nodes, selectedNodeIds, onFocusNode, onPreview
  };
  const onUp = () => {
  localStorage.setItem("canvas-side-panel-width", String(nextWidth));
- window.removeEventListener("pointermove", onMove);
- window.removeEventListener("pointerup", onUp);
+ controller.abort();
+ if (resizeAbortRef.current === controller) resizeAbortRef.current = null;
  setResizing(false);
  };
  setResizing(true);
- window.addEventListener("pointermove", onMove);
- window.addEventListener("pointerup", onUp);
+ window.addEventListener("pointermove", onMove, { signal: controller.signal });
+ window.addEventListener("pointerup", onUp, { signal: controller.signal });
+ window.addEventListener("pointercancel", onUp, { signal: controller.signal });
  };
 
  if (!panelMounted) return null;
@@ -125,7 +137,7 @@ function TabButton({ label, active, theme, onClick }: { label: string; active: b
  return (
  <button type="button" role="tab" aria-selected={active} onClick={onClick} className="relative pb-1.5 text-sm font-semibold transition-opacity" style={{ color: theme.node.text, opacity: active ? 1 : 0.45 }}>
  {label}
- {active ? <motion.span layoutId="sidePanelTabIndicator" className="absolute inset-x-0 -bottom-px h-0.5 rounded-full" style={{ background: theme.toolbar.activeText }} transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 34 }} /> : null}
+ {active ? <motion.span layoutId="sidePanelTabIndicator" className="absolute inset-x-0 -bottom-px h-0.5 rounded-full" style={{ background: theme.node.activeStroke }} transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 34 }} /> : null}
  </button>
  );
 }
@@ -213,7 +225,7 @@ function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, onPreviewNode, th
  type="button"
  onClick={() => (selectMode ? exitSelect() : setSelectMode(true))}
  className="ml-auto flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium opacity-70 transition hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
- style={selectMode ? { color: theme.toolbar.activeText, opacity: 1 } : undefined}
+ style={selectMode ? { color: theme.node.activeStroke, opacity: 1 } : undefined}
  >
  <ListChecks className="size-3.5" />
  {selectMode ? t("common.cancel") : t("canvas.sidePanel.select")}
@@ -232,7 +244,7 @@ function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, onPreviewNode, th
  const isChecked = checked.has(node.id);
  const active = selectMode ? isChecked : selectedNodeIds.has(node.id);
  return (
- <div key={node.id} className={cn("group relative flex items-center rounded-lg transition", depth && "ml-5", active ? "" : "hover:bg-black/5 dark:hover:bg-white/5")} style={active ? { background: theme.toolbar.activeBg } : undefined}>
+ <div key={node.id} className={cn("group relative flex items-center rounded-lg transition", depth && "ml-5", active ? "" : "hover:bg-black/5 dark:hover:bg-white/5")} style={active ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : undefined}>
  {depth ? <span className="pointer-events-none absolute -left-3 top-[calc(-50%-0.4rem)] h-[calc(100%+0.4rem)] w-3 rounded-bl-md border-b border-l opacity-45" style={{ borderColor: theme.node.stroke }} /> : null}
  {node.type === CanvasNodeType.Group && hasChildren ? (
  <button type="button" onClick={() => setCollapsedGroups((prev) => (prev.has(node.id) ? new Set([...prev].filter((id) => id !== node.id)) : new Set(prev).add(node.id)))} className="ml-1 grid size-6 shrink-0 place-items-center opacity-55 transition hover:opacity-100" aria-label={node.title}>
@@ -289,7 +301,7 @@ function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, onPreviewNode, th
 
 function CheckMark({ checked, theme }: { checked: boolean; theme: CanvasTheme }) {
  return (
- <span className="grid size-4 shrink-0 place-items-center rounded-lg border transition" style={{ borderColor: checked ? theme.toolbar.activeText : theme.node.stroke, background: checked ? theme.toolbar.activeText : "transparent" }}>
+ <span className="grid size-4 shrink-0 place-items-center rounded-lg border transition" style={{ borderColor: checked ? theme.toolbar.activeBg : theme.node.stroke, background: checked ? theme.toolbar.activeBg : "transparent" }}>
  {checked ? <Check className="size-3 text-white" /> : null}
  </span>
  );
@@ -534,7 +546,7 @@ function PromptRow({ item, theme, onInsert, onView }: { item: Prompt; theme: Can
  type="button"
  onClick={onInsert}
  className="grid size-6 place-items-center rounded-lg opacity-60 transition hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/10"
- style={{ color: theme.toolbar.activeText }}
+ style={{ color: theme.node.activeStroke }}
  aria-label={t("canvas.sidePanel.inserted")}
  title={t("canvas.sidePanel.inserted")}
  >

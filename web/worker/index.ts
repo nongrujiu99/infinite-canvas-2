@@ -45,9 +45,44 @@ function sanitizeAnalyticsId(raw: string | undefined) {
     return (raw || "").replace(/[^A-Za-z0-9-]/g, "");
 }
 
-function safeRedirectPath(raw: string | null) {
-    if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/";
-    return raw;
+const SAFE_MEDIA_MIME_TYPES = new Set([
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+    "image/bmp",
+    "video/mp4",
+    "video/webm",
+    "video/quicktime",
+    "video/ogg",
+    "audio/mpeg",
+    "audio/mp3",
+    "audio/mp4",
+    "audio/wav",
+    "audio/webm",
+    "audio/ogg",
+    "audio/flac",
+    "audio/aac",
+]);
+
+function sanitizeMediaMimeType(raw: string | null | undefined) {
+    const base = (raw || "").split(";")[0]!.trim().toLowerCase();
+    return SAFE_MEDIA_MIME_TYPES.has(base) ? base : "application/octet-stream";
+}
+
+function safeRedirectPath(raw: string | null, origin: string) {
+    if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\") || /[\u0000-\u001f\u007f]/.test(raw)) {
+        return "/";
+    }
+    try {
+        const parsed = new URL(raw, origin);
+        if (parsed.origin !== origin) return "/";
+        return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+        return "/";
+    }
 }
 
 function stripCredentialsFromSettings(payload: unknown): unknown {
@@ -56,9 +91,18 @@ function stripCredentialsFromSettings(payload: unknown): unknown {
     if (record.config && typeof record.config === "object") {
         const config: Record<string, unknown> = { ...(record.config as Record<string, unknown>), apiKey: "" };
         if (Array.isArray(config.channels)) {
-            config.channels = config.channels.map((channel: unknown) =>
-                channel && typeof channel === "object" ? { ...(channel as Record<string, unknown>), apiKey: "" } : channel,
-            );
+            config.channels = config.channels.map((channel: unknown) => {
+                if (!channel || typeof channel !== "object") return channel;
+                const ch = { ...(channel as Record<string, unknown>), apiKey: "" };
+                if (Array.isArray(ch.models)) {
+                    ch.models = ch.models.map((model: unknown) => {
+                        if (!model || typeof model !== "object") return model;
+                        const { script: _script, ...rest } = model as Record<string, unknown>;
+                        return rest;
+                    });
+                }
+                return ch;
+            });
         }
         record.config = config;
     }
@@ -170,16 +214,33 @@ async function handleMediaPut(request: Request, env: WorkerEnv, storageKey: stri
         return jsonResponse({ error: "Empty request body" }, 400);
     }
 
-    const mimeType = request.headers.get("content-type") || "application/octet-stream";
     const r2Key = `${WORKSPACE_ID}/blobs/${storageKey}`;
-    const putResult = await env.MEDIA_BUCKET.put(r2Key, request.body, {
-        httpMetadata: { contentType: mimeType },
-    });
+    // 内容寻址的 sha256 对象不可变：已存在时直接幂等返回，避免重复覆盖或缓存毒化
+    if (storageKey.includes(":sha256-")) {
+        const existingRow = await env.DB.prepare(
+            "SELECT bytes, mime_type FROM media_objects WHERE workspace_id = ? AND storage_key = ?",
+        )
+            .bind(WORKSPACE_ID, storageKey)
+            .first<{ bytes: number; mime_type: string }>();
+        if (existingRow) {
+            await env.DB.prepare(
+                "UPDATE media_objects SET last_referenced_at = ? WHERE workspace_id = ? AND storage_key = ?",
+            )
+                .bind(new Date().toISOString(), WORKSPACE_ID, storageKey)
+                .run();
+            return jsonResponse({ storageKey, bytes: Number(existingRow.bytes), mimeType: existingRow.mime_type });
+        }
+    }
 
-    if (putResult.size > MAX_MEDIA_BYTES) {
-        await env.MEDIA_BUCKET.delete(r2Key);
+    const mimeType = sanitizeMediaMimeType(request.headers.get("content-type"));
+    const limited = await readBodyWithinLimit(request.body, MAX_MEDIA_BYTES);
+    if (!limited) {
         return jsonResponse({ error: "Media file exceeds 50 MB limit", maxBytes: MAX_MEDIA_BYTES }, 413);
     }
+
+    const putResult = await env.MEDIA_BUCKET.put(r2Key, limited.buffer as ArrayBuffer, {
+        httpMetadata: { contentType: mimeType },
+    });
 
     const now = new Date().toISOString();
     await env.DB.prepare(
@@ -197,6 +258,34 @@ async function handleMediaPut(request: Request, env: WorkerEnv, storageKey: stri
     return jsonResponse({ storageKey, bytes: putResult.size, mimeType });
 }
 
+async function readBodyWithinLimit(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<Uint8Array | null> {
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || !value.byteLength) continue;
+            total += value.byteLength;
+            if (total > maxBytes) {
+                await reader.cancel().catch(() => undefined);
+                return null;
+            }
+            chunks.push(value);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return merged;
+}
+
 async function handleMediaGet(env: WorkerEnv, storageKey: string) {
     if (!VALID_STORAGE_KEY.test(storageKey)) {
         return jsonResponse({ error: "Invalid storageKey" }, 400);
@@ -206,10 +295,16 @@ async function handleMediaGet(env: WorkerEnv, storageKey: string) {
     if (!object) {
         return jsonResponse({ error: "Media not found" }, 404);
     }
+    const safeMime = sanitizeMediaMimeType(object.httpMetadata?.contentType);
     const headers = new Headers();
-    headers.set("content-type", object.httpMetadata?.contentType || "application/octet-stream");
+    headers.set("content-type", safeMime);
     headers.set("content-length", String(object.size));
     headers.set("etag", object.httpEtag);
+    headers.set("x-content-type-options", "nosniff");
+    headers.set("content-security-policy", "default-src 'none'; sandbox");
+    if (safeMime === "application/octet-stream") {
+        headers.set("content-disposition", "attachment");
+    }
     headers.set(
         "cache-control",
         storageKey.includes(":sha256-") ? "private, max-age=31536000, immutable" : "private, max-age=300",
@@ -228,7 +323,7 @@ async function handleSyncPull(url: URL, env: WorkerEnv) {
         `SELECT kind, id, revision, updated_at, deleted_at, payload_json, payload_r2_key, content_hash, updated_by
          FROM sync_entities
          WHERE workspace_id = ? AND revision > ?
-         ORDER BY revision ASC
+         ORDER BY revision ASC, kind ASC, id ASC
          LIMIT ?`,
     )
         .bind(WORKSPACE_ID, since, PULL_PAGE_LIMIT + 1)
@@ -264,7 +359,9 @@ async function handleSyncPush(request: Request, env: WorkerEnv, ctx: WorkerExecu
     const stateRow = await env.DB.prepare("SELECT latest_revision FROM workspace_state WHERE workspace_id = ?")
         .bind(WORKSPACE_ID)
         .first<{ latest_revision: number }>();
-    let nextRevision = Number(stateRow?.latest_revision || 0);
+    const baseWorkspaceRevision = Number(stateRow?.latest_revision || 0);
+    let nextRevision = baseWorkspaceRevision;
+    let newWriteCount = 0;
 
     const accepted: Array<{ kind: SyncEntityKind; id: string; revision: number }> = [];
     const conflicts: Array<{ kind: SyncEntityKind; id: string; serverEntity: SyncEntityRecord }> = [];
@@ -314,6 +411,7 @@ async function handleSyncPush(request: Request, env: WorkerEnv, ctx: WorkerExecu
             }
 
             nextRevision += 1;
+            newWriteCount += 1;
             const now = new Date().toISOString();
             const updatedAt = change.updatedAt || now;
             const deletedAt = isDelete ? change.deletedAt || now : null;
@@ -369,15 +467,26 @@ async function handleSyncPush(request: Request, env: WorkerEnv, ctx: WorkerExecu
         }
 
         if (statements.length) {
-            statements.push(
-                env.DB.prepare(
-                    `INSERT INTO workspace_state (workspace_id, latest_revision, updated_at)
-                     VALUES (?, ?, ?)
-                     ON CONFLICT (workspace_id) DO UPDATE SET
-                       latest_revision = excluded.latest_revision,
-                       updated_at = excluded.updated_at`,
-                ).bind(WORKSPACE_ID, nextRevision, new Date().toISOString()),
-            );
+            const nowIso = new Date().toISOString();
+            if (!stateRow) {
+                await env.DB.prepare(
+                    "INSERT OR IGNORE INTO workspace_state (workspace_id, latest_revision, updated_at) VALUES (?, 0, ?)",
+                )
+                    .bind(WORKSPACE_ID, nowIso)
+                    .run();
+            }
+            // CAS 原子校验最新修订号：防止并发 push 分配重复 revision 或回退 latest_revision
+            const cas = await env.DB.prepare(
+                "UPDATE workspace_state SET latest_revision = ?, updated_at = ? WHERE workspace_id = ? AND latest_revision = ?",
+            )
+                .bind(nextRevision, nowIso, WORKSPACE_ID, baseWorkspaceRevision)
+                .run();
+            if (cas.meta && Number(cas.meta.changes ?? 0) === 0) {
+                if (newlyUploadedR2Keys.length) {
+                    ctx.waitUntil(env.MEDIA_BUCKET.delete(newlyUploadedR2Keys).catch(() => undefined));
+                }
+                return jsonResponse({ error: "Concurrent sync conflict, retry" }, 409);
+            }
             await env.DB.batch(statements);
         }
     } catch (error) {
@@ -393,6 +502,8 @@ async function handleSyncPush(request: Request, env: WorkerEnv, ctx: WorkerExecu
 
     return jsonResponse({
         latestRevision: nextRevision,
+        previousRevision: baseWorkspaceRevision,
+        newWriteCount,
         accepted,
         conflicts,
     });
@@ -519,7 +630,7 @@ export default {
             }
 
             if (url.pathname === "/cloud/login" && request.method === "GET") {
-                const target = safeRedirectPath(url.searchParams.get("redirect"));
+                const target = safeRedirectPath(url.searchParams.get("redirect"), url.origin);
                 return Response.redirect(new URL(target, url.origin).toString(), 302);
             }
 
@@ -534,6 +645,12 @@ export default {
             }
 
             if (url.pathname.startsWith("/cloud/api/")) {
+                if (request.method !== "GET" && request.method !== "HEAD") {
+                    const origin = request.headers.get("origin");
+                    if (origin && origin !== url.origin) {
+                        return jsonResponse({ error: "Cross-origin request denied" }, 403);
+                    }
+                }
                 const user = await verifyAccessUser(request, env);
                 if (!user) {
                     return jsonResponse({ error: "Unauthorized" }, 401);
@@ -546,11 +663,19 @@ export default {
                 }
 
                 if (url.pathname === "/cloud/api/media/check" && request.method === "POST") {
+                    if (!(request.headers.get("content-type") || "").toLowerCase().includes("application/json")) {
+                        return jsonResponse({ error: "Expected application/json" }, 415);
+                    }
                     return await handleMediaCheck(request, env);
                 }
 
                 if (url.pathname.startsWith("/cloud/api/media/")) {
-                    const storageKey = decodeURIComponent(url.pathname.slice("/cloud/api/media/".length));
+                    let storageKey = "";
+                    try {
+                        storageKey = decodeURIComponent(url.pathname.slice("/cloud/api/media/".length));
+                    } catch {
+                        return jsonResponse({ error: "Invalid storageKey" }, 400);
+                    }
                     if (request.method === "PUT") {
                         return await handleMediaPut(request, env, storageKey, user.email);
                     }
@@ -564,6 +689,9 @@ export default {
                 }
 
                 if (url.pathname === "/cloud/api/sync/push" && request.method === "POST") {
+                    if (!(request.headers.get("content-type") || "").toLowerCase().includes("application/json")) {
+                        return jsonResponse({ error: "Expected application/json" }, 415);
+                    }
                     return await handleSyncPush(request, env, ctx, user.email);
                 }
 

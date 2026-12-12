@@ -67,7 +67,13 @@ export function CanvasNodeMaskEditDialog({ dataUrl, config, open, initialPrompt 
  brushAdjustRef.current = null;
  drawingRef.current = { active: false, stroke: null };
  void readImageMeta(dataUrl).then(setImage);
- }, [dataUrl, defaultModel, initialPrompt, open]);
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ }, [dataUrl, initialPrompt, open]);
+
+ useEffect(() => {
+ if (!open) return;
+ setModel((current) => current || defaultModel);
+ }, [defaultModel, open]);
 
  useEffect(() => {
  clearCanvas(maskCanvasRef.current);

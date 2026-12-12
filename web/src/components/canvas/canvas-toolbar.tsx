@@ -71,7 +71,7 @@ export function CanvasToolbar({
  const [operationsOpen, setOperationsOpen] = useState(false);
  const [operationPanelX, setOperationPanelX] = useState(0);
  const dockStyle = { background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.item, boxShadow: colorTheme === "dark" ? "0 14px 36px rgba(0,0,0,.28)" : "0 12px 32px rgba(15,23,42,.10)" };
- const hoverStyle = { background: theme.toolbar.itemHover, color: theme.toolbar.activeText };
+ const hoverStyle = { background: theme.toolbar.itemHover, color: theme.node.text };
  const activeStyle = { background: theme.toolbar.activeBg, color: theme.toolbar.activeText };
  const tip = hovered ? toolLabel(hovered, t) : "";
 

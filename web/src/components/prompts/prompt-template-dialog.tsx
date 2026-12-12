@@ -1,22 +1,31 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AutoComplete, Button, Input, Modal, Select } from "antd";
+import { ImagePlus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { usePromptLibraryStore } from "@/stores/use-prompt-library-store";
 
-export type PromptTemplateDraft = { title: string; prompt: string; category: string; tags: string[] };
+export type PromptTemplateDraft = {
+    title: string;
+    prompt: string;
+    category: string;
+    tags: string[];
+    coverFile?: File | null;
+    coverRemoved?: boolean;
+};
 
 /**
  * 存 / 改一条提示词模板。
  *
- * 新建的入口在图片节点顶栏（书签），编辑的入口在提示词中心——同一个弹窗，
- * 差别只在标题和有没有「删除」。缩略图直接用那张出图，挑模板时看到的是效果而不是文字。
+ * 既支持从图片节点/工作台结果保存，也支持在「我的资产 → 提示词」手动新建或编辑（可选上传封面图）。
  */
 export function PromptTemplateDialog({
     open,
     coverUrl,
     value,
     editing = false,
+    allowCoverUpload = false,
+    modalTitle,
     onSave,
     onClose,
     onDelete,
@@ -25,19 +34,26 @@ export function PromptTemplateDialog({
     coverUrl: string;
     value: PromptTemplateDraft;
     editing?: boolean;
-    onSave: (draft: PromptTemplateDraft) => void;
+    allowCoverUpload?: boolean;
+    modalTitle?: string;
+    onSave: (draft: PromptTemplateDraft) => void | Promise<void>;
     onClose: () => void;
     onDelete?: () => void;
 }) {
     const { t } = useTranslation();
     const prompts = usePromptLibraryStore((state) => state.prompts);
+    const coverInputRef = useRef<HTMLInputElement>(null);
     const [title, setTitle] = useState(value.title);
     const [prompt, setPrompt] = useState(value.prompt);
     const [category, setCategory] = useState(value.category);
     const [tags, setTags] = useState<string[]>(value.tags);
+    const [coverFile, setCoverFile] = useState<File | null>(null);
+    const [coverPreviewUrl, setCoverPreviewUrl] = useState("");
+    const [coverRemoved, setCoverRemoved] = useState(false);
+    const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
     // 打开时按传入值重置表单；输入过程中 value 不变，所以不会把正在写的内容冲掉
-    const signature = `${value.title}\u0000${value.prompt}\u0000${value.category}\u0000${value.tags.join(",")}`;
+    const signature = `${value.title}\u0000${value.prompt}\u0000${value.category}\u0000${value.tags.join(",")}\u0000${coverUrl}`;
     const [seenSignature, setSeenSignature] = useState("");
     if (open && signature !== seenSignature) {
         setSeenSignature(signature);
@@ -45,9 +61,28 @@ export function PromptTemplateDialog({
         setPrompt(value.prompt);
         setCategory(value.category);
         setTags(value.tags);
+        setCoverFile(null);
+        setCoverRemoved(false);
+        setSaving(false);
         setError("");
     }
-    if (!open && seenSignature) setSeenSignature("");
+    if (!open && seenSignature) {
+        setSeenSignature("");
+        if (coverFile) setCoverFile(null);
+        if (saving) setSaving(false);
+    }
+
+    useEffect(() => {
+        if (!coverFile) {
+            setCoverPreviewUrl("");
+            return;
+        }
+        const url = URL.createObjectURL(coverFile);
+        setCoverPreviewUrl(url);
+        return () => URL.revokeObjectURL(url);
+    }, [coverFile]);
+
+    const displayedCover = coverPreviewUrl || (coverRemoved ? "" : coverUrl);
 
     const categoryOptions = useMemo(() => {
         const names = Array.from(new Set(prompts.map((item) => item.category?.trim()).filter((name): name is string => Boolean(name))));
@@ -58,17 +93,36 @@ export function PromptTemplateDialog({
         return names.map((name) => ({ value: name, label: name }));
     }, [prompts]);
 
-    const save = () => {
-        if (!prompt.trim()) {
+    const save = async () => {
+        if (saving) return;
+        const cleanPrompt = prompt.trim();
+        if (!cleanPrompt) {
             setError(t("canvas.promptLibrary.promptRequired"));
             return;
         }
-        onSave({ title: title.trim() || value.title, prompt: prompt.trim(), category: category.trim(), tags });
+        setSaving(true);
+        try {
+            await onSave({
+                title: title.trim() || value.title || cleanPrompt.slice(0, 28),
+                prompt: cleanPrompt,
+                category: category.trim(),
+                tags,
+                ...(allowCoverUpload ? { coverFile, coverRemoved } : {}),
+            });
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const pickCover = (file?: File) => {
+        if (!file || !file.type.startsWith("image/")) return;
+        setCoverFile(file);
+        setCoverRemoved(false);
     };
 
     return (
         <Modal
-            title={editing ? t("canvas.promptLibrary.editTitle") : t("canvas.promptLibrary.saveTitle")}
+            title={modalTitle || (editing ? t("canvas.promptLibrary.editTitle") : t("canvas.promptLibrary.saveTitle"))}
             open={open}
             width={760}
             onCancel={onClose}
@@ -83,16 +137,60 @@ export function PromptTemplateDialog({
                         ) : null}
                     </div>
                     <div className="flex gap-2">
-                        <Button onClick={onClose}>{t("common.cancel")}</Button>
-                        <Button type="primary" onClick={save}>{t("common.save")}</Button>
+                        <Button disabled={saving} onClick={onClose}>{t("common.cancel")}</Button>
+                        <Button type="primary" loading={saving} onClick={() => void save()}>{t("common.save")}</Button>
                     </div>
                 </div>
             }
         >
             <div className="flex gap-4">
+                {displayedCover || allowCoverUpload ? (
                 <div className="w-48 shrink-0">
-                    {coverUrl ? <img src={coverUrl} alt="" className="w-full rounded-lg border border-border object-cover" /> : null}
+                    {displayedCover ? (
+                        <div className="space-y-2">
+                            <img src={displayedCover} alt="" className="aspect-[4/3] w-full rounded-lg border border-border object-cover" />
+                            {allowCoverUpload ? (
+                                <div className="flex items-center gap-1.5">
+                                    <Button size="small" block icon={<ImagePlus className="size-3.5" />} onClick={() => coverInputRef.current?.click()}>
+                                        {t("prompts.changeCover")}
+                                    </Button>
+                                    <Button
+                                        size="small"
+                                        danger
+                                        type="text"
+                                        icon={<Trash2 className="size-3.5" />}
+                                        onClick={() => {
+                                            setCoverFile(null);
+                                            setCoverRemoved(true);
+                                        }}
+                                    />
+                                </div>
+                            ) : null}
+                        </div>
+                    ) : allowCoverUpload ? (
+                        <button
+                            type="button"
+                            onClick={() => coverInputRef.current?.click()}
+                            className="flex aspect-[4/3] w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-muted/30 px-3 text-center text-xs text-muted-foreground transition hover:border-primary hover:text-foreground"
+                        >
+                            <ImagePlus className="size-5 opacity-75" />
+                            <span>{t("prompts.uploadCover")}</span>
+                        </button>
+                    ) : null}
+                    {allowCoverUpload ? (
+                        <input
+                            ref={coverInputRef}
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(event) => {
+                                pickCover(event.target.files?.[0]);
+                                event.target.value = "";
+                            }}
+                        />
+                    ) : null}
                 </div>
+                ) : null}
                 <div className="min-w-0 flex-1">
                     <div className="mb-1 text-xs font-medium text-muted-foreground">{t("canvas.promptLibrary.titleLabel")}</div>
                     <Input value={title} placeholder={t("canvas.promptLibrary.titlePlaceholder")} onChange={(event) => setTitle(event.target.value)} />

@@ -84,6 +84,7 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
 export async function pollVideoGenerationTask(config: AiConfig, task: VideoGenerationTask, options?: RequestOptions): Promise<VideoGenerationTaskState> {
     if (task.provider === "script") {
         const result = scriptVideoResults.get(task.id);
+        if (result) scriptVideoResults.delete(task.id);
         return result ? { status: "completed", result } : { status: "failed", error: apiText("scriptVideoExpired") };
     }
     const requestConfig = resolveModelRequestConfig(config, task.model);
@@ -192,18 +193,29 @@ async function pollOpenAIVideoTask(config: AiConfig, task: VideoGenerationTask, 
         if (video.status === "failed" || video.status === "cancelled") return { status: "failed", error: readApiErrorMessage(video.error?.message) || apiText("videoGenerationFailed") };
         return { status: "pending" };
     } catch (error) {
+        await unwrapAxiosBlobError(error);
         throw new Error(readAxiosError(error, apiText("videoTaskQueryFailed")));
     }
 }
 
-async function videoResultFromUrl(url: string, options?: RequestOptions): Promise<VideoGenerationResult> {
+function stripKeyQueryParam(rawUrl: string) {
     try {
-        const response = await axios.get<Blob>(withLocalProxy(url), { responseType: "blob", signal: options?.signal });
+        const parsed = new URL(rawUrl);
+        parsed.searchParams.delete("key");
+        return parsed.toString();
+    } catch {
+        return rawUrl;
+    }
+}
+
+async function videoResultFromUrl(url: string, options?: RequestOptions, headers?: Record<string, string>, safeFallbackUrl?: string): Promise<VideoGenerationResult> {
+    try {
+        const response = await axios.get<Blob>(withLocalProxy(url), { headers, responseType: "blob", signal: options?.signal });
         await assertVideoBlob(response.data);
         return { blob: response.data };
     } catch (error) {
         if (axios.isCancel(error) || options?.signal?.aborted) throw error;
-        return { url, mimeType: "video/mp4" };
+        return { url: safeFallbackUrl ?? stripKeyQueryParam(url), mimeType: "video/mp4" };
     }
 }
 
@@ -246,9 +258,11 @@ async function pollGeminiVideoTask(config: AiConfig, task: VideoGenerationTask, 
         if (!state.done) return { status: "pending" };
         const uri = state.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.uri;
         if (!uri) return { status: "failed", error: apiText("noPlayableVideo") };
-        const url = isVertexFormat(config) || uri.includes("key=") ? uri : `${uri}${uri.includes("?") ? "&" : "?"}key=${config.apiKey}`;
-        return { status: "completed", result: await videoResultFromUrl(url, options) };
+        // 下载时优先用请求头鉴权，降级返回的持久化 URL 绝不携带明文 apiKey
+        const headers = isVertexFormat(config) ? geminiVideoHeaders(config) : { "x-goog-api-key": config.apiKey };
+        return { status: "completed", result: await videoResultFromUrl(uri, options, headers, stripKeyQueryParam(uri)) };
     } catch (error) {
+        await unwrapAxiosBlobError(error);
         throw new Error(readAxiosError(error, apiText("videoTaskQueryFailed")));
     }
 }
@@ -354,7 +368,9 @@ async function referenceMediaToFile(item: { name: string; type?: string; url?: s
         const url = item.storageKey ? await resolveMediaUrl(item.storageKey, item.url || "") : item.url || "";
         if (!url) throw new Error(apiText(errorKey));
         try {
-            blob = await (await fetch(url, { signal: options?.signal })).blob();
+            const response = await fetch(url, { signal: options?.signal });
+            if (!response.ok) throw new Error(apiText(errorKey));
+            blob = await response.blob();
         } catch (error) {
             if (error instanceof DOMException && error.name === "AbortError") throw error;
             throw new Error(apiText(errorKey));
@@ -412,7 +428,7 @@ function readApiErrorMessage(value: unknown): string {
         try {
             const parsed = JSON.parse(value);
             const inner = readApiErrorMessage(parsed) || value;
-            if (inner === value && typeof parsed === "object" && Object.keys(parsed).length === 0) return "";
+            if (inner === value && parsed && typeof parsed === "object" && Object.keys(parsed).length === 0) return "";
             return inner;
         } catch {
             if (/<[a-z][\s\S]*>/i.test(value)) return apiText("htmlError", { preview: `${value.slice(0, 80)}...` });
@@ -433,6 +449,16 @@ function readApiErrorMessage(value: unknown): string {
         readApiErrorMessage(payload.detail) ||
         ""
     );
+}
+
+async function unwrapAxiosBlobError(error: unknown) {
+    if (axios.isAxiosError(error) && error.response?.data instanceof Blob) {
+        try {
+            error.response.data = await error.response.data.text();
+        } catch {
+            // 忽略读取失败
+        }
+    }
 }
 
 function readAxiosError(error: unknown, fallback: string) {

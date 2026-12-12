@@ -174,9 +174,11 @@ function drawResizeCanvas(source: CanvasImageSource, sourceWidth: number, source
 }
 
 function loadImage(dataUrl: string) {
-    return new Promise<HTMLImageElement>((resolve) => {
+    return new Promise<HTMLImageElement>((resolve, reject) => {
         const image = new Image();
+        if (/^https?:\/\//i.test(dataUrl)) image.crossOrigin = "anonymous";
         image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error("image load failed"));
         image.src = dataUrl;
     });
 }

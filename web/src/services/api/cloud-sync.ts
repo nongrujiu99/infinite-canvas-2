@@ -38,6 +38,8 @@ export type SyncPullResult = {
 
 export type SyncPushResult = {
     latestRevision: number;
+    previousRevision?: number;
+    newWriteCount?: number;
     accepted: Array<{ kind: SyncEntityKind; id: string; revision: number }>;
     conflicts: Array<{ kind: SyncEntityKind; id: string; serverEntity: SyncRemoteEntity }>;
 };
@@ -129,6 +131,11 @@ export async function pushCloudChanges(changes: SyncChangePayload[]): Promise<Sy
         },
         SYNC_METADATA_TIMEOUT_MS,
     );
+    if (response.status === 409) {
+        const conflictError = new Error("SYNC_CONFLICT_RETRY");
+        conflictError.name = "CloudSyncConflictError";
+        throw conflictError;
+    }
     if (!response.ok) throw new Error(`Sync push failed (${response.status})`);
     return (await response.json()) as SyncPushResult;
 }

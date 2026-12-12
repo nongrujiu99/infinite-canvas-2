@@ -23,6 +23,7 @@ const imageLogStore = localforage.createInstance({ name: "infinite-canvas", stor
 const videoLogStore = localforage.createInstance({ name: "infinite-canvas", storeName: "video_generation_logs" });
 const objectUrls = new Map<string, string>();
 const previewUrls = new Map<string, string>();
+const queuedPreviewKeys = new Set<string>();
 const previewListeners = new Set<() => void>();
 let previewRevision = 0;
 let previewQueue: Promise<unknown> = Promise.resolve();
@@ -85,6 +86,7 @@ async function storeImage(blob: Blob, options?: ImageReadOptions): Promise<Uploa
         await storeImagePreview(storageKey, blob);
         return { url, storageKey, width: meta.width, height: meta.height, bytes: blob.size, mimeType: blob.type.startsWith("image/") ? blob.type : "" };
     } catch (error) {
+        if (objectUrls.get(storageKey) === tempUrl) objectUrls.delete(storageKey);
         URL.revokeObjectURL(tempUrl);
         if (!hadExisting) await store.removeItem(storageKey).catch(() => undefined);
         throw error;
@@ -259,12 +261,17 @@ export async function ensureImagePreview(storageKey?: string) {
 
 // 缩略图生成排成一队，避免一次打开大量图片时同时解码。
 function queueImagePreview(storageKey: string) {
+    if (queuedPreviewKeys.has(storageKey)) return;
+    queuedPreviewKeys.add(storageKey);
     previewQueue = previewQueue
         .then(async () => {
             const original = await getImageBlob(storageKey);
             if (original) await storeImagePreview(storageKey, original);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+            queuedPreviewKeys.delete(storageKey);
+        });
 }
 
 async function storeImagePreview(storageKey: string, original: Blob) {
@@ -274,11 +281,21 @@ async function storeImagePreview(storageKey: string, original: Blob) {
 }
 
 function cacheImagePreview(storageKey: string, preview: Blob) {
+    const previous = previewUrls.get(storageKey);
     const url = URL.createObjectURL(preview);
     previewUrls.set(storageKey, url);
+    if (previous && previous !== url) URL.revokeObjectURL(previous);
     previewRevision += 1;
     previewListeners.forEach((listener) => listener());
     return url;
+}
+
+export function clearImagePreviewCache() {
+    previewUrls.forEach((url) => URL.revokeObjectURL(url));
+    previewUrls.clear();
+    queuedPreviewKeys.clear();
+    previewRevision += 1;
+    previewListeners.forEach((listener) => listener());
 }
 
 async function deleteImagePreview(storageKey: string) {
@@ -292,8 +309,10 @@ export async function setImageBlob(storageKey: string, blob: Blob) {
     await store.setItem(storageKey, blob);
     await deleteImagePreview(storageKey);
     await storeImagePreview(storageKey, blob);
+    const previous = objectUrls.get(storageKey);
     const url = URL.createObjectURL(blob);
     objectUrls.set(storageKey, url);
+    if (previous && previous !== url) URL.revokeObjectURL(previous);
     return url;
 }
 

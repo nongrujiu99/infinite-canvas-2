@@ -189,14 +189,16 @@ export const usePromptLibraryStore = create<PromptLibraryStore>()(
                 set((state) => ({
                     prompts: state.prompts.map((item) => (item.id === id ? { ...item, ...patch, updatedAt: new Date().toISOString() } : item)),
                 })),
-            removePrompt: (id) =>
+            removePrompt: (id) => {
                 set((state) => {
                     const now = new Date().toISOString();
                     return {
                         prompts: state.prompts.filter((item) => item.id !== id),
                         deletedPrompts: [...(state.deletedPrompts || []).filter((item) => item.id !== id), { id, deletedAt: now }],
                     };
-                }),
+                });
+                void import("@/stores/use-asset-store").then(({ useAssetStore }) => useAssetStore.getState().cleanupImages());
+            },
             replacePrompts: (prompts, deletedPrompts = []) => set({ prompts, deletedPrompts }),
         }),
         {

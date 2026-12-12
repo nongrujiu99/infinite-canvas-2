@@ -68,33 +68,28 @@ let syncInFlight: Promise<void> | null = null;
 let queuedRunAfterFlight = false;
 let pushDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let pullIntervalTimer: ReturnType<typeof setInterval> | null = null;
-let ledgerCache: SyncLedger | null = null;
 
 function ledgerKey(kind: SyncEntityKind, id: string) {
     return `${kind}:${id}`;
 }
 
 async function loadLedger(): Promise<SyncLedger> {
-    if (ledgerCache) return ledgerCache;
     try {
         const raw = await localForageStorage.getItem(LEDGER_STORAGE_KEY);
         if (raw) {
             const parsed = JSON.parse(raw) as Partial<SyncLedger>;
-            ledgerCache = {
+            return {
                 cursor: Number(parsed.cursor || 0),
                 entities: parsed.entities && typeof parsed.entities === "object" ? parsed.entities : {},
             };
-            return ledgerCache;
         }
     } catch {
         // 读取账本失败时回退到空游标重新全量拉取合并
     }
-    ledgerCache = { cursor: 0, entities: {} };
-    return ledgerCache;
+    return { cursor: 0, entities: {} };
 }
 
 async function saveLedger(ledger: SyncLedger) {
-    ledgerCache = ledger;
     await localForageStorage.setItem(LEDGER_STORAGE_KEY, JSON.stringify(ledger));
 }
 
@@ -106,9 +101,11 @@ function sanitizeEphemeralUrls<T>(input: T): T {
     if (Array.isArray(input)) return input.map((item) => sanitizeEphemeralUrls(item)) as unknown as T;
 
     const record = input as Record<string, unknown>;
+    const nestedData = record.data && typeof record.data === "object" ? (record.data as Record<string, unknown>) : null;
     const ownKey =
         (typeof record.storageKey === "string" && record.storageKey) ||
         (typeof record.coverStorageKey === "string" && record.coverStorageKey) ||
+        (nestedData && typeof nestedData.storageKey === "string" && nestedData.storageKey) ||
         "";
 
     const clone: Record<string, unknown> = {};
@@ -142,7 +139,11 @@ function buildSyncedSettingsPayload(): SyncedSettingsPayload {
     return {
         config: {
             ...restConfig,
-            channels: channels.map(({ apiKey: _chKey, ...channel }) => channel),
+            // 剥离 apiKey 与模型自定义 script，防止共享工作空间向其他成员下发可执行代码
+            channels: channels.map(({ apiKey: _chKey, models, ...channel }) => ({
+                ...channel,
+                models: models.map(({ script: _script, ...model }) => model),
+            })),
         },
         promptSources: { sources, schedule },
     };
@@ -153,7 +154,7 @@ function applyRemoteSettings(payload: unknown) {
     const remote = payload as Partial<SyncedSettingsPayload>;
     if (remote.config && typeof remote.config === "object") {
         const localConfig = useConfigStore.getState().config;
-        const localKeyById = new Map(localConfig.channels.map((ch) => [ch.id, ch.apiKey]));
+        const localChannelById = new Map(localConfig.channels.map((ch) => [ch.id, ch]));
         const localKeyByUrl = new Map(
             localConfig.channels
                 .filter((ch) => ch.baseUrl && ch.apiKey)
@@ -164,8 +165,17 @@ function applyRemoteSettings(payload: unknown) {
         const mergedChannels = incomingChannels.length
             ? incomingChannels.map((ch) => {
                   const cleanUrl = (ch.baseUrl || "").trim().replace(/\/+$/, "");
-                  const preservedKey = localKeyById.get(ch.id) || localKeyByUrl.get(cleanUrl) || "";
-                  return createModelChannel({ ...ch, apiKey: preservedKey });
+                  const localChannel = localChannelById.get(ch.id);
+                  const preservedKey = localChannel?.apiKey || localKeyByUrl.get(cleanUrl) || "";
+                  const localScriptByModel = new Map(
+                      (localChannel?.models || []).filter((m) => m.script).map((m) => [m.name, m.script]),
+                  );
+                  const safeModels = (Array.isArray(ch.models) ? ch.models : []).map((model) => {
+                      const { script: _remoteScript, ...rest } = model;
+                      const localScript = localScriptByModel.get(model.name);
+                      return localScript ? { ...rest, script: localScript } : rest;
+                  });
+                  return createModelChannel({ ...ch, models: safeModels, apiKey: preservedKey });
               })
             : localConfig.channels;
 
@@ -368,8 +378,8 @@ async function collectLocalChanges(ledger: SyncLedger): Promise<SyncChangePayloa
             contentHash: settingsHash,
             payload: settingsPayload,
         });
-    } else if (!prevSettings && ledger.cursor === 0) {
-        // 首次初始化空云端空间时，把当前非敏感渠道与偏好作为初始配置写入
+    } else if (!prevSettings) {
+        // 远端尚未初始化过 settings 时，若本地已有可用渠道配置则写入初始配置
         const hasConfiguredChannel = settingsPayload.config.channels.some((ch) => ch.models.length > 0);
         if (hasConfiguredChannel) {
             changes.push({
@@ -417,100 +427,49 @@ async function uploadMissingMediaForChanges(changes: SyncChangePayload[]) {
 async function applyRemoteEntities(entities: SyncRemoteEntity[], ledger: SyncLedger) {
     if (!entities.length) return;
 
-    let nextProjects = [...useCanvasStore.getState().projects];
-    let nextDeletedProjects = [...useCanvasStore.getState().deletedProjects];
-    let projectsChanged = false;
+    // 先在异步阶段完成全部远程媒体下载与哈希计算，避免跨 await 持有过期 store 快照覆盖用户并发编辑
+    type PreparedProject = { entity: SyncRemoteEntity; remoteProject?: CanvasProject; remoteHash?: string };
+    type PreparedAsset = { entity: SyncRemoteEntity; hydrated?: Asset; remoteHash?: string };
+    type PreparedPrompt = { entity: SyncRemoteEntity; hydrated?: SavedPrompt; remoteHash?: string };
 
-    let nextAssets = [...useAssetStore.getState().assets];
-    let nextDeletedAssets = [...(useAssetStore.getState().deletedAssets || [])];
-    let assetsChanged = false;
-
-    let nextPrompts = [...usePromptLibraryStore.getState().prompts];
-    let nextDeletedPrompts = [...(usePromptLibraryStore.getState().deletedPrompts || [])];
-    let promptsChanged = false;
+    const preparedProjects: PreparedProject[] = [];
+    const preparedAssets: PreparedAsset[] = [];
+    const preparedPrompts: PreparedPrompt[] = [];
 
     for (const entity of entities) {
         const key = ledgerKey(entity.kind, entity.id);
 
         if (entity.kind === "canvas_project") {
             if (entity.deletedAt) {
-                if (nextProjects.some((item) => item.id === entity.id)) {
-                    nextProjects = nextProjects.filter((item) => item.id !== entity.id);
-                    nextDeletedProjects = nextDeletedProjects.filter((item) => item.id !== entity.id);
-                    projectsChanged = true;
-                }
-                ledger.entities[key] = { revision: entity.revision, contentHash: "deleted", deleted: true };
+                preparedProjects.push({ entity });
             } else if (entity.payload && typeof entity.payload === "object") {
                 const remoteProject = sanitizeEphemeralUrls(entity.payload as CanvasProject);
                 const remoteHash = await sha256Hex(JSON.stringify(projectHashSource(remoteProject)));
-                const localIndex = nextProjects.findIndex((item) => item.id === entity.id);
-                if (localIndex >= 0) {
-                    const localProject = nextProjects[localIndex]!;
-                    const localHash = await sha256Hex(JSON.stringify(projectHashSource(localProject)));
-                    const prev = ledger.entities[key];
-                    if (prev && localHash !== prev.contentHash && localHash !== remoteHash) {
-                        // 本地有未推送修改且远端也有更新：将本地修改另存为冲突副本，不丢失任何节点
-                        const forkCopy: CanvasProject = {
-                            ...localProject,
-                            id: nanoid(),
-                            title: `${localProject.title} (冲突副本)`,
-                            updatedAt: new Date().toISOString(),
-                        };
-                        nextProjects[localIndex] = remoteProject;
-                        nextProjects.unshift(forkCopy);
-                    } else {
-                        nextProjects[localIndex] = remoteProject;
-                    }
-                } else {
-                    nextProjects.unshift(remoteProject);
-                }
-                nextDeletedProjects = nextDeletedProjects.filter((item) => item.id !== entity.id);
-                projectsChanged = true;
-                ledger.entities[key] = { revision: entity.revision, contentHash: remoteHash, deleted: false };
+                preparedProjects.push({ entity, remoteProject, remoteHash });
             }
             continue;
         }
 
         if (entity.kind === "asset") {
             if (entity.deletedAt) {
-                if (nextAssets.some((item) => item.id === entity.id)) {
-                    nextAssets = nextAssets.filter((item) => item.id !== entity.id);
-                    nextDeletedAssets = nextDeletedAssets.filter((item) => item.id !== entity.id);
-                    assetsChanged = true;
-                }
-                ledger.entities[key] = { revision: entity.revision, contentHash: "deleted", deleted: true };
+                preparedAssets.push({ entity });
             } else if (entity.payload && typeof entity.payload === "object") {
                 const sanitized = sanitizeEphemeralUrls(entity.payload as Asset);
                 const remoteHash = await sha256Hex(JSON.stringify(sanitized));
                 const hydrated = await hydrateRemoteAsset(sanitized);
-                const idx = nextAssets.findIndex((item) => item.id === entity.id);
-                if (idx >= 0) nextAssets[idx] = hydrated;
-                else nextAssets.unshift(hydrated);
-                nextDeletedAssets = nextDeletedAssets.filter((item) => item.id !== entity.id);
-                assetsChanged = true;
-                ledger.entities[key] = { revision: entity.revision, contentHash: remoteHash, deleted: false };
+                preparedAssets.push({ entity, hydrated, remoteHash });
             }
             continue;
         }
 
         if (entity.kind === "prompt") {
             if (entity.deletedAt) {
-                if (nextPrompts.some((item) => item.id === entity.id)) {
-                    nextPrompts = nextPrompts.filter((item) => item.id !== entity.id);
-                    nextDeletedPrompts = nextDeletedPrompts.filter((item) => item.id !== entity.id);
-                    promptsChanged = true;
-                }
-                ledger.entities[key] = { revision: entity.revision, contentHash: "deleted", deleted: true };
+                preparedPrompts.push({ entity });
             } else if (entity.payload && typeof entity.payload === "object") {
                 const sanitized = sanitizeEphemeralUrls(entity.payload as SavedPrompt);
                 const remoteHash = await sha256Hex(JSON.stringify(sanitized));
                 const hydrated = await hydrateRemotePrompt(sanitized);
-                const idx = nextPrompts.findIndex((item) => item.id === entity.id);
-                if (idx >= 0) nextPrompts[idx] = hydrated;
-                else nextPrompts.unshift(hydrated);
-                nextDeletedPrompts = nextDeletedPrompts.filter((item) => item.id !== entity.id);
-                promptsChanged = true;
-                ledger.entities[key] = { revision: entity.revision, contentHash: remoteHash, deleted: false };
+                preparedPrompts.push({ entity, hydrated, remoteHash });
             }
             continue;
         }
@@ -544,6 +503,109 @@ async function applyRemoteEntities(entities: SyncRemoteEntity[], ledger: SyncLed
             }
             const mergedHash = await sha256Hex(JSON.stringify(buildSyncedSettingsPayload()));
             ledger.entities[key] = { revision: entity.revision, contentHash: mergedHash, deleted: false };
+        }
+    }
+
+    // 写入前再读取当前最新的本地列表进行增量合并
+    const localHashes = new Map<string, string>();
+    const currentCanvas = useCanvasStore.getState();
+    for (const { entity, remoteProject } of preparedProjects) {
+        if (!remoteProject) continue;
+        const local = currentCanvas.projects.find((item) => item.id === entity.id);
+        if (local) {
+            localHashes.set(entity.id, await sha256Hex(JSON.stringify(projectHashSource(local))));
+        }
+    }
+
+    let nextProjects = [...useCanvasStore.getState().projects];
+    let nextDeletedProjects = [...useCanvasStore.getState().deletedProjects];
+    let projectsChanged = false;
+
+    for (const { entity, remoteProject, remoteHash } of preparedProjects) {
+        const key = ledgerKey(entity.kind, entity.id);
+        if (entity.deletedAt) {
+            const hadProject = nextProjects.some((item) => item.id === entity.id);
+            const hadTombstone = nextDeletedProjects.some((item) => item.id === entity.id);
+            if (hadProject || hadTombstone) {
+                nextProjects = nextProjects.filter((item) => item.id !== entity.id);
+                nextDeletedProjects = nextDeletedProjects.filter((item) => item.id !== entity.id);
+                projectsChanged = true;
+            }
+            ledger.entities[key] = { revision: entity.revision, contentHash: "deleted", deleted: true };
+        } else if (remoteProject && remoteHash) {
+            const localIndex = nextProjects.findIndex((item) => item.id === entity.id);
+            if (localIndex >= 0) {
+                const localProject = nextProjects[localIndex]!;
+                const localHash = localHashes.get(entity.id);
+                const prev = ledger.entities[key];
+                if (prev && localHash && localHash !== prev.contentHash && localHash !== remoteHash) {
+                    const forkCopy: CanvasProject = {
+                        ...localProject,
+                        id: nanoid(),
+                        title: `${localProject.title} (冲突副本)`,
+                        updatedAt: new Date().toISOString(),
+                    };
+                    nextProjects[localIndex] = remoteProject;
+                    nextProjects.unshift(forkCopy);
+                } else {
+                    nextProjects[localIndex] = remoteProject;
+                }
+            } else {
+                nextProjects.unshift(remoteProject);
+            }
+            nextDeletedProjects = nextDeletedProjects.filter((item) => item.id !== entity.id);
+            projectsChanged = true;
+            ledger.entities[key] = { revision: entity.revision, contentHash: remoteHash, deleted: false };
+        }
+    }
+
+    let nextAssets = [...useAssetStore.getState().assets];
+    let nextDeletedAssets = [...(useAssetStore.getState().deletedAssets || [])];
+    let assetsChanged = false;
+
+    for (const { entity, hydrated, remoteHash } of preparedAssets) {
+        const key = ledgerKey(entity.kind, entity.id);
+        if (entity.deletedAt) {
+            const hadAsset = nextAssets.some((item) => item.id === entity.id);
+            const hadTombstone = nextDeletedAssets.some((item) => item.id === entity.id);
+            if (hadAsset || hadTombstone) {
+                nextAssets = nextAssets.filter((item) => item.id !== entity.id);
+                nextDeletedAssets = nextDeletedAssets.filter((item) => item.id !== entity.id);
+                assetsChanged = true;
+            }
+            ledger.entities[key] = { revision: entity.revision, contentHash: "deleted", deleted: true };
+        } else if (hydrated && remoteHash) {
+            const idx = nextAssets.findIndex((item) => item.id === entity.id);
+            if (idx >= 0) nextAssets[idx] = hydrated;
+            else nextAssets.unshift(hydrated);
+            nextDeletedAssets = nextDeletedAssets.filter((item) => item.id !== entity.id);
+            assetsChanged = true;
+            ledger.entities[key] = { revision: entity.revision, contentHash: remoteHash, deleted: false };
+        }
+    }
+
+    let nextPrompts = [...usePromptLibraryStore.getState().prompts];
+    let nextDeletedPrompts = [...(usePromptLibraryStore.getState().deletedPrompts || [])];
+    let promptsChanged = false;
+
+    for (const { entity, hydrated, remoteHash } of preparedPrompts) {
+        const key = ledgerKey(entity.kind, entity.id);
+        if (entity.deletedAt) {
+            const hadPrompt = nextPrompts.some((item) => item.id === entity.id);
+            const hadTombstone = nextDeletedPrompts.some((item) => item.id === entity.id);
+            if (hadPrompt || hadTombstone) {
+                nextPrompts = nextPrompts.filter((item) => item.id !== entity.id);
+                nextDeletedPrompts = nextDeletedPrompts.filter((item) => item.id !== entity.id);
+                promptsChanged = true;
+            }
+            ledger.entities[key] = { revision: entity.revision, contentHash: "deleted", deleted: true };
+        } else if (hydrated && remoteHash) {
+            const idx = nextPrompts.findIndex((item) => item.id === entity.id);
+            if (idx >= 0) nextPrompts[idx] = hydrated;
+            else nextPrompts.unshift(hydrated);
+            nextDeletedPrompts = nextDeletedPrompts.filter((item) => item.id !== entity.id);
+            promptsChanged = true;
+            ledger.entities[key] = { revision: entity.revision, contentHash: remoteHash, deleted: false };
         }
     }
 
@@ -603,6 +665,10 @@ async function runSyncCycle(mode: "full" | "pull-only" = "full") {
             await uploadMissingMediaForChanges(localChanges);
             const pushRes = await pushCloudChanges(localChanges);
 
+            const ackedDeletedProjects = new Set<string>();
+            const ackedDeletedAssets = new Set<string>();
+            const ackedDeletedPrompts = new Set<string>();
+
             for (const item of pushRes.accepted) {
                 const matched = localChanges.find((ch) => ch.kind === item.kind && ch.id === item.id);
                 if (!matched) continue;
@@ -611,6 +677,41 @@ async function runSyncCycle(mode: "full" | "pull-only" = "full") {
                     contentHash: matched.deletedAt ? "deleted" : matched.contentHash,
                     deleted: Boolean(matched.deletedAt),
                 };
+                if (matched.deletedAt) {
+                    if (item.kind === "canvas_project") ackedDeletedProjects.add(item.id);
+                    else if (item.kind === "asset") ackedDeletedAssets.add(item.id);
+                    else if (item.kind === "prompt") ackedDeletedPrompts.add(item.id);
+                }
+            }
+
+            // 已确认同步上云的删除墓碑从本地 store 清理，避免墓碑无限累积
+            if (ackedDeletedProjects.size || ackedDeletedAssets.size || ackedDeletedPrompts.size) {
+                applyingRemote = true;
+                try {
+                    if (ackedDeletedProjects.size) {
+                        const cs = useCanvasStore.getState();
+                        cs.replaceProjects(
+                            cs.projects,
+                            cs.deletedProjects.filter((item) => !ackedDeletedProjects.has(item.id)),
+                        );
+                    }
+                    if (ackedDeletedAssets.size) {
+                        const as = useAssetStore.getState();
+                        as.replaceAssets(
+                            as.assets,
+                            (as.deletedAssets || []).filter((item) => !ackedDeletedAssets.has(item.id)),
+                        );
+                    }
+                    if (ackedDeletedPrompts.size) {
+                        const ps = usePromptLibraryStore.getState();
+                        ps.replacePrompts(
+                            ps.prompts,
+                            (ps.deletedPrompts || []).filter((item) => !ackedDeletedPrompts.has(item.id)),
+                        );
+                    }
+                } finally {
+                    applyingRemote = false;
+                }
             }
 
             if (pushRes.conflicts.length) {
@@ -622,12 +723,15 @@ async function runSyncCycle(mode: "full" | "pull-only" = "full") {
                 queuedRunAfterFlight = true;
             }
 
-            if (pushRes.latestRevision > ledger.cursor && !pushRes.conflicts.length && pushRes.accepted.length === localChanges.length) {
-                // 若中间没有别人插入别的修订，推进游标；否则交给下一轮 pull 补齐
-                const expectedMax = Math.max(0, ...pushRes.accepted.map((a) => a.revision));
-                if (expectedMax === ledger.cursor + pushRes.accepted.length) {
-                    ledger.cursor = expectedMax;
-                }
+            // 仅当服务端证实从当前 cursor 到本次写入之间无任何他人插入时，才安全推进游标
+            if (
+                !pushRes.conflicts.length &&
+                typeof pushRes.previousRevision === "number" &&
+                pushRes.previousRevision === ledger.cursor &&
+                (pushRes.newWriteCount || 0) > 0 &&
+                pushRes.latestRevision > ledger.cursor
+            ) {
+                ledger.cursor = pushRes.latestRevision;
             }
             await saveLedger(ledger);
         }
@@ -645,6 +749,11 @@ async function runSyncCycle(mode: "full" | "pull-only" = "full") {
                 syncStatus: "idle",
                 lastError: "",
             });
+            return;
+        }
+        if (error instanceof Error && error.name === "CloudSyncConflictError") {
+            // 并发 CAS 409：立刻排队重拉远端最新变更后再补推
+            queuedRunAfterFlight = true;
             return;
         }
         const remaining = await collectLocalChanges(ledger).catch(() => []);

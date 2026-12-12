@@ -204,7 +204,7 @@ export function CanvasConfigComposer({ nodeId, nodes, value, inputs, connectedNo
  />
  {mention && candidates.length ? <MentionMenu inputs={candidates} allInputs={inputs} activeIndex={Math.min(activeIndex, candidates.length - 1)} theme={theme} onSelect={insertReference} /> : null}
  </div>
- {imagePreview ? <Image src={imagePreview} alt={t("canvas.composer.imagePreview")} style={{ display: "none" }} preview={{ visible: true, src: imagePreview, onVisibleChange: (visible) => !visible && setImagePreview(null) }} /> : null}
+ {imagePreview ? <Image src={imagePreview} alt={t("canvas.composer.imagePreview")} style={{ display: "none" }} preview={{ open: true, src: imagePreview, onOpenChange: (visible) => !visible && setImagePreview(null) }} /> : null}
  </div>
  );
 

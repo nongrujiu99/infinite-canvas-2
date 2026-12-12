@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.44.1 - 2026-12-12
+
++ [修复] 修复 Cloudflare Worker `stripCredentialsFromSettings` 中 `ch` 对象类型推导丢失索引签名导致 `typecheck` 与自动部署失败的问题。
+
 ## v0.44.0 - 2026-12-12
 
 + [修复] 完成全项目代码审查专项修复：加固云端 Worker 与共享同步安全（剥离同步配置中的可执行模型 `script`、限制媒体 MIME 白名单并附加 `nosniff`/`CSP sandbox` 响应头、`handleSyncPush` 增加 CAS 原子修订号校验、修复 `/cloud/login` 开放重定向与 Cookie 写接口 CSRF/超限覆写），修复同步下载覆盖本地编辑、游标推进漏洞、`settings` 同步死锁、Gemini 视频降级 URL 泄露 `apiKey`、刷新瞬间回收误删画布图片以及 API 流式/错误解析与内存泄漏；同步修复画布浅色主题白字不可见（含侧栏批量复选框）、项目切换异步恢复竞态、文本 `@` 菜单点击失效与配置节点/Modal 手势冲突、预览残留 `previewImageId`、`loadImage` 破图卡死、本地存储缩略图体积统计失真与 `PromptTemplateDialog` 防重入提交问题。

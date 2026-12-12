@@ -93,7 +93,7 @@ function stripCredentialsFromSettings(payload: unknown): unknown {
         if (Array.isArray(config.channels)) {
             config.channels = config.channels.map((channel: unknown) => {
                 if (!channel || typeof channel !== "object") return channel;
-                const ch = { ...(channel as Record<string, unknown>), apiKey: "" };
+                const ch: Record<string, unknown> = { ...(channel as Record<string, unknown>), apiKey: "" };
                 if (Array.isArray(ch.models)) {
                     ch.models = ch.models.map((model: unknown) => {
                         if (!model || typeof model !== "object") return model;

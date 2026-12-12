@@ -8,8 +8,9 @@ import { nanoid } from "nanoid";
 import { dataUrlToFile } from "@/lib/image-utils";
 import { normalizeImageMimeType, toImageDataUrl } from "@/lib/image-mime";
 import { buildImageReferencePromptText } from "@/lib/image-reference-prompt";
+import { supportsTransparentBackground } from "@/lib/image-model-capabilities";
 import { imageToDataUrl } from "@/services/image-storage";
-import { adaptMediaSizeToModel, imageSizePresets, inferMediaRatio, inferMediaScale, supportsGeminiImageSize, usesAspectRatioImageParams } from "@/lib/media-size";
+import { adaptMediaSizeToModel, imageSizePresets, inferMediaRatio, inferMediaScale, mediaRatioOptionsForModel, supportsGeminiImageSize, usesAspectRatioImageParams } from "@/lib/media-size";
 import type { ReferenceImage } from "@/types/image";
 
 const apiText = (key: string, options?: Record<string, unknown>) => i18n.t(`apiErrors.${key}`, options);
@@ -153,7 +154,6 @@ const IMAGE_OUTPUT_FORMAT = "png";
 // 与 image-storage 的下载超时保持一致，避免接口挂起时节点一直停在生成中。
 const IMAGE_REQUEST_TIMEOUT_MS = 10 * 60_000;
 
-const GEMINI_SUPPORTED_RATIOS = ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"];
 const GEMINI_IMAGE_SIZE_BY_QUALITY: Record<string, string> = { low: "1K", medium: "2K", high: "4K", standard: "1K", hd: "2K" };
 
 function normalizeQuality(quality: string) {
@@ -255,20 +255,20 @@ function resolveGeminiImageConfig(config: AiConfig) {
     const value = config.size.trim();
     const dimensions = parseImageDimensions(value);
     const ratio = dimensions ? `${dimensions.width}:${dimensions.height}` : value;
-    const aspectRatio = value && value.toLowerCase() !== "auto" ? closestGeminiAspectRatio(ratio) : undefined;
+    const aspectRatio = value && value.toLowerCase() !== "auto" ? closestGeminiAspectRatio(ratio, config.model) : undefined;
     const imageSize = supportsGeminiImageSize(config.model) ? resolveGeminiImageSize(config.quality, dimensions) : undefined;
-    const image = { ...(aspectRatio ? { aspectRatio } : {}), ...(imageSize ? { imageSize } : {}) };
+    const background = supportsTransparentBackground(config.model) && normalizeBackground(config.background) === "transparent" ? "TRANSPARENT" : undefined;
+    const image = { ...(aspectRatio ? { aspectRatio } : {}), ...(imageSize ? { imageSize } : {}), ...(background ? { background } : {}) };
     return Object.keys(image).length ? { imageConfig: image } : {};
 }
 
-function closestGeminiAspectRatio(value: string) {
-    const ratio = parseImageRatio(value);
+function closestGeminiAspectRatio(value: string, model: string) {
+    const ratio = parseRatioValue(value);
     const target = ratio.width / ratio.height;
-    return GEMINI_SUPPORTED_RATIOS.reduce((best, item) => {
-        const current = parseRatioValue(item);
-        const bestRatio = parseRatioValue(best);
-        return Math.abs(current.width / current.height - target) < Math.abs(bestRatio.width / bestRatio.height - target) ? item : best;
-    });
+    const supported = mediaRatioOptionsForModel(model, "gemini").filter((item) => item.value !== "auto");
+    return supported.reduce((best, item) =>
+        Math.abs(item.width / item.height - target) < Math.abs(best.width / best.height - target) ? item : best,
+    ).value;
 }
 
 function resolveGeminiImageSize(quality: string, dimensions: { width: number; height: number } | null) {
@@ -276,12 +276,7 @@ function resolveGeminiImageSize(quality: string, dimensions: { width: number; he
     if (dimensions) {
         const size = `${dimensions.width}x${dimensions.height}`;
         const scale = inferMediaScale(size);
-        if (Object.values(imageSizePresets[scale]).includes(size)) return scale.toUpperCase();
-        const edge = Math.max(dimensions.width, dimensions.height);
-        if (edge <= 768) return "512";
-        if (edge <= 1536) return "1K";
-        if (edge <= 3072) return "2K";
-        return "4K";
+        if (scale !== "auto") return scale.toUpperCase();
     }
     const normalizedQuality = normalizeQuality(quality);
     return normalizedQuality ? GEMINI_IMAGE_SIZE_BY_QUALITY[normalizedQuality] : undefined;
@@ -930,7 +925,7 @@ function toGeminiBody(config: AiConfig, messages: ResponseInputMessage[], extra?
  */
 function needsThoughtSignature(config: AiConfig): boolean {
     // 模型名可能是裸名、也可能是 publishers/google/models/... 这类路径，所以不锚定开头。
-    return /(^|[^\w])gemini-3([.\-]|$)/i.test((config.model || "").trim());
+    return /(^|[^\w])(?:gemini-[34](?:[.\-]|$)|(?:gemini-)?nano-banana-3(?:[.\-]|$))/i.test((config.model || "").trim());
 }
 
 function toGeminiContents(messages: ResponseInputMessage[], options?: { requireThoughtSignature?: boolean }): GeminiContent[] {
@@ -1477,9 +1472,11 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
         }
     }
     const quality = normalizeQuality(config.quality);
-    const requestSize = resolveRequestSize(quality, config.size);
+    const usesAspectRatio = usesAspectRatioImageParams(requestConfig.model, requestConfig.apiFormat);
+    const requestSize = usesAspectRatio ? undefined : resolveRequestSize(quality, config.size);
     const sizeParams = resolveOpenAiImageSizeParams(requestConfig, requestSize);
-    const background = normalizeBackground(config.background);
+    const background = supportsTransparentBackground(requestConfig.model) ? normalizeBackground(config.background) : undefined;
+    const isNanoBanana = requestConfig.model.toLowerCase().includes("nano-banana");
     const referenceUrls = (await Promise.all((options?.references || []).map((image) => imageToDataUrl(image)))).filter(Boolean) as string[];
     try {
         const response = await runImageRequest(
@@ -1490,7 +1487,7 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
                     model: requestConfig.model,
                     prompt: withSystemPrompt(requestConfig, prompt),
                     n,
-                    ...(quality ? { quality } : {}),
+                    ...(!isNanoBanana && quality ? { quality } : {}),
                     ...sizeParams,
                     ...(background ? { background } : {}),
                     // doubao-seedream / kolors 这类把图生图挂在 generations 上的站，参考图走 image 字段
@@ -1555,9 +1552,10 @@ export async function requestEdit(config: AiConfig, prompt: string, references: 
     }
 
     const quality = normalizeQuality(config.quality);
-    const requestSize = resolveRequestSize(quality, config.size);
+    const usesAspectRatio = usesAspectRatioImageParams(requestConfig.model, requestConfig.apiFormat);
+    const requestSize = usesAspectRatio ? undefined : resolveRequestSize(quality, config.size);
     const sizeParams = resolveOpenAiImageSizeParams(requestConfig, requestSize);
-    const background = normalizeBackground(config.background);
+    const background = supportsTransparentBackground(requestConfig.model) ? normalizeBackground(config.background) : undefined;
     const modelName = requestConfig.model.toLowerCase();
     const isGptImage = modelName.includes("gpt-image");
     const isNanoBanana = modelName.includes("nano-banana");

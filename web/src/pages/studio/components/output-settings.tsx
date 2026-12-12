@@ -41,13 +41,13 @@ export function SizeFields({ config, entry }: { config: AiConfig; entry: StudioE
     const activeApiFormat = resolveModelChannel(config, activeModel).apiFormat;
 
     // 比例取模型能接受的档位；分辨率下拉直接给出最终会请求的像素，换比例时数字跟着变
-    const ratioOptions = useMemo(
-        () =>
-            mediaRatioOptionsForModel(activeModel, activeApiFormat)
-                .filter((item) => item.value !== "auto")
-                .map((item) => ({ value: item.value, label: item.value })),
-        [activeApiFormat, activeModel],
-    );
+    const ratioOptions = useMemo(() => {
+        const values = mediaRatioOptionsForModel(activeModel, activeApiFormat)
+            .filter((item) => item.value !== "auto")
+            .map((item) => item.value as string);
+        const list = values.includes(ratio) ? values : [ratio, ...values];
+        return list.map((value) => ({ value, label: value }));
+    }, [activeApiFormat, activeModel, ratio]);
     const scaleOptions = useMemo(() => {
         const values = mediaScaleOptionsForModel(activeModel, activeApiFormat).filter((item) => item !== "auto") as string[];
         // 历史存下来的档位在当前模型上不可用时仍然显示出来，避免下拉空着

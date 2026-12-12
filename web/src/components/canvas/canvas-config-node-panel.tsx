@@ -343,12 +343,12 @@ function CompactGenerationSettings({ mode, config, settings, onChange }: { mode:
  const fieldClass = "canvas-compact-control w-full";
  if (mode === "image") {
  const scale = inferMediaScale(config.size || "auto");
- const ratio = inferMediaRatio(config.size || "auto");
  const apiFormat = resolveModelChannel(config, config.model).apiFormat;
- // 透明底只有 GPT Image 系列认这个参数，其余模型置灰并说明
+ // 透明底只有支持透明参数的模型可用，其余模型置灰并说明
  const transparentSupported = supportsTransparentBackground(config.model);
  const ratioOptions = mediaRatioOptionsForModel(config.model, apiFormat);
  const scaleOptions = mediaScaleOptionsForModel(config.model, apiFormat);
+ const ratio = inferMediaRatio(config.size || "auto", "1:1", ratioOptions);
  const dimensions = readMediaDimensions(config.size || "auto", scale, ratio);
  const pixelSize = `${dimensions.width} × ${dimensions.height} px`;
  const imageCount = getCanvasImageGenerationCount(config.count);

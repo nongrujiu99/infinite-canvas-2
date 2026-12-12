@@ -42,6 +42,37 @@ export type SyncPushResult = {
     conflicts: Array<{ kind: SyncEntityKind; id: string; serverEntity: SyncRemoteEntity }>;
 };
 
+export type CloudUsageEntityStat = {
+    kind: SyncEntityKind;
+    activeCount: number;
+    deletedCount: number;
+    inlineBytes: number;
+    r2PayloadCount: number;
+};
+
+export type CloudUsageMediaStat = {
+    category: "image" | "video" | "audio" | "other";
+    count: number;
+    bytes: number;
+};
+
+export type CloudUsageResponse = {
+    workspaceId: string;
+    latestRevision: number;
+    updatedAt: string | null;
+    lastUpdatedBy: string | null;
+    totalBytes: number;
+    inlineBytes: number;
+    mediaBytes: number;
+    mediaCount: number;
+    entityCount: number;
+    deletedEntityCount: number;
+    r2PayloadCount: number;
+    maxMediaBytes: number;
+    entities: CloudUsageEntityStat[];
+    media: CloudUsageMediaStat[];
+};
+
 export async function fetchCloudSession(): Promise<CloudSessionResponse> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), SYNC_METADATA_TIMEOUT_MS);
@@ -100,6 +131,14 @@ export async function pushCloudChanges(changes: SyncChangePayload[]): Promise<Sy
     );
     if (!response.ok) throw new Error(`Sync push failed (${response.status})`);
     return (await response.json()) as SyncPushResult;
+}
+
+export async function fetchCloudUsage(): Promise<CloudUsageResponse> {
+    const response = await fetchWithTimeoutAndRetry("/cloud/api/usage", { method: "GET" }, SYNC_METADATA_TIMEOUT_MS);
+    if (!response.ok) throw new Error(`Cloud usage failed (${response.status})`);
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) throw new Error("Cloud usage endpoint unavailable");
+    return (await response.json()) as CloudUsageResponse;
 }
 
 export function startCloudLogin() {

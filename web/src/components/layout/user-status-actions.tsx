@@ -1,13 +1,14 @@
-import type { CSSProperties } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { Button, Popover, Tooltip } from "antd";
 import dayjs from "dayjs";
-import { Cloud, CloudAlert, CloudOff, Keyboard, LogIn, LogOut, RefreshCw, Settings2 } from "lucide-react";
+import { Cloud, CloudAlert, CloudOff, Database, Keyboard, LogIn, LogOut, RefreshCw, Settings2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { formatStorageBytes } from "@/components/layout/config-local-storage";
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
 import { changeAppLocale, type AppLocale } from "@/i18n";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { startCloudLogin, startCloudLogout } from "@/services/api/cloud-sync";
+import { fetchCloudUsage, startCloudLogin, startCloudLogout, type CloudUsageResponse } from "@/services/api/cloud-sync";
 import { triggerCloudSyncNow } from "@/services/cloud-sync-engine";
 import { useCloudSyncStore } from "@/stores/use-cloud-sync-store";
 import { useConfigStore } from "@/stores/use-config-store";
@@ -44,6 +45,34 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
     });
 
     const isAuthenticated = authStatus === "authenticated";
+    const [popoverOpen, setPopoverOpen] = useState(false);
+    const [cloudUsage, setCloudUsage] = useState<CloudUsageResponse | null>(null);
+    const [usageLoading, setUsageLoading] = useState(false);
+
+    const loadCloudUsage = useCallback(async () => {
+        setUsageLoading(true);
+        try {
+            setCloudUsage(await fetchCloudUsage());
+        } catch {
+            // 气泡里只做辅助概览，拉取失败不打断同步操作
+        } finally {
+            setUsageLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        if (popoverOpen && isAuthenticated) void loadCloudUsage();
+        if (!isAuthenticated) setCloudUsage(null);
+    }, [isAuthenticated, loadCloudUsage, popoverOpen]);
+
+    const handleSyncNow = async () => {
+        await triggerCloudSyncNow("full");
+        if (isAuthenticated) void loadCloudUsage();
+    };
+
+    const entityCountOf = (kind: CloudUsageResponse["entities"][number]["kind"]) =>
+        cloudUsage?.entities.find((item) => item.kind === kind)?.activeCount ?? 0;
+
     const statusText =
         syncStatus === "syncing"
             ? t("topNav.cloudSync.syncing")
@@ -64,6 +93,28 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
                 </span>
             </div>
             <div className={syncStatus === "error" ? "text-destructive" : "text-muted-foreground"}>{statusText}</div>
+            {cloudUsage ? (
+                <div className="space-y-1.5 rounded-lg bg-muted/45 px-2.5 py-2 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted-foreground">{t("topNav.cloudSync.usageLabel")}</span>
+                        <span className="font-medium tabular-nums text-foreground">
+                            {formatStorageBytes(cloudUsage.totalBytes)} · v{cloudUsage.latestRevision}
+                        </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-muted-foreground">
+                        <span className="truncate">
+                            {t("topNav.cloudSync.usageCounts", {
+                                projects: entityCountOf("canvas_project"),
+                                assets: entityCountOf("asset"),
+                                prompts: entityCountOf("prompt"),
+                            })}
+                        </span>
+                        <span className="shrink-0 tabular-nums">{t("topNav.cloudSync.usageMedia", { count: cloudUsage.mediaCount })}</span>
+                    </div>
+                </div>
+            ) : usageLoading ? (
+                <div className="text-[11px] text-muted-foreground">{t("topNav.cloudSync.usageLoading")}</div>
+            ) : null}
             {oversizedFiles.length > 0 ? (
                 <div className="rounded-lg border border-border p-2 text-[11px] text-muted-foreground">
                     <div>{t("topNav.cloudSync.oversizedWarning", { count: oversizedFiles.length })}</div>
@@ -76,15 +127,28 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
                     </button>
                 </div>
             ) : null}
-            <div className="flex items-center justify-between gap-2 pt-1">
-                <Button
-                    size="small"
-                    icon={<RefreshCw className={`size-3.5 ${syncStatus === "syncing" ? "animate-spin" : ""}`} />}
-                    disabled={syncStatus === "syncing"}
-                    onClick={() => void triggerCloudSyncNow("full")}
-                >
-                    {t("topNav.cloudSync.syncNow")}
-                </Button>
+            <div className="flex items-center justify-between gap-1.5 pt-1">
+                <div className="flex items-center gap-1">
+                    <Button
+                        size="small"
+                        icon={<RefreshCw className={`size-3.5 ${syncStatus === "syncing" ? "animate-spin" : ""}`} />}
+                        disabled={syncStatus === "syncing"}
+                        onClick={() => void handleSyncNow()}
+                    >
+                        {t("topNav.cloudSync.syncNow")}
+                    </Button>
+                    <Button
+                        size="small"
+                        type="text"
+                        icon={<Database className="size-3.5" />}
+                        onClick={() => {
+                            setPopoverOpen(false);
+                            openConfigDialog(false, "local-storage");
+                        }}
+                    >
+                        {t("topNav.cloudSync.storageDetail")}
+                    </Button>
+                </div>
                 <Button size="small" type="text" icon={<LogOut className="size-3.5" />} onClick={startCloudLogout}>
                     {t("topNav.cloudSync.logout")}
                 </Button>
@@ -108,7 +172,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
 
     return (
         <div className="inline-flex shrink-0 items-center gap-1">
-            <Popover content={cloudPopoverContent} trigger="click" placement="bottomRight">
+            <Popover content={cloudPopoverContent} trigger="click" placement="bottomRight" open={popoverOpen} onOpenChange={setPopoverOpen}>
                 <button
                     type="button"
                     className={naturalIconClass}

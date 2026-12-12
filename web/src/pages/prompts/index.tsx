@@ -1,5 +1,5 @@
-import { FolderPlus, Pencil, Search, Trash2 } from "lucide-react";
-import { type ReactNode, type UIEvent, useEffect, useMemo, useState } from "react";
+import { Download, FileUp, Pencil, Search, Trash2 } from "lucide-react";
+import { type ReactNode, type UIEvent, useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Empty, Input, Popconfirm, Spin, Tag } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -9,6 +9,7 @@ import { PromptTemplateDialog } from "@/components/prompts/prompt-template-dialo
 import { usePromptList } from "@/components/prompts/use-prompt-list";
 import { PromptDetailDialog } from "./components/prompt-detail-dialog";
 import { useCopyText } from "@/hooks/use-copy-text";
+import { exportPromptLibrary, parsePromptLibraryImportFile } from "@/lib/prompt-library-transfer";
 import { cn } from "@/lib/utils";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { usePromptLibraryStore } from "@/stores/use-prompt-library-store";
@@ -27,8 +28,13 @@ export default function PromptsPage() {
  const [tagsExpanded, setTagsExpanded] = useState(false);
  // 只有本地模板能改能删：远程来源已经下线，但保留判断，免得以后接回来时误伤
  const [editing, setEditing] = useState<Prompt | null>(null);
+ const [exporting, setExporting] = useState(false);
+ const [importing, setImporting] = useState(false);
+ const importInputRef = useRef<HTMLInputElement>(null);
  const addAsset = useAssetStore((state) => state.addAsset);
+ const hydrated = usePromptLibraryStore((state) => state.hydrated);
  const savedPrompts = usePromptLibraryStore((state) => state.prompts);
+ const importPrompts = usePromptLibraryStore((state) => state.importPrompts);
  const updatePrompt = usePromptLibraryStore((state) => state.updatePrompt);
  const removePrompt = usePromptLibraryStore((state) => state.removePrompt);
  const copyText = useCopyText();
@@ -70,6 +76,40 @@ export default function PromptsPage() {
  message.success(t("prompts.deleted"));
  };
 
+ const handleExport = async () => {
+ if (!savedPrompts.length || exporting) return;
+ setExporting(true);
+ try {
+ await exportPromptLibrary(savedPrompts, t("prompts.library"));
+ message.success(t("prompts.exported", { count: savedPrompts.length }));
+ } catch {
+ message.error(t("prompts.exportFailed"));
+ } finally {
+ setExporting(false);
+ }
+ };
+
+ const handleImport = async (file?: File) => {
+ if (!file || importing) return;
+ setImporting(true);
+ try {
+ const items = await parsePromptLibraryImportFile(file);
+ if (!items.length) {
+ message.warning(t("prompts.importEmpty"));
+ return;
+ }
+ const { imported, skipped } = importPrompts(items);
+ if (imported > 0 && skipped > 0) message.success(t("prompts.importedWithSkipped", { count: imported, skipped }));
+ else if (imported > 0) message.success(t("prompts.imported", { count: imported }));
+ else message.info(t("prompts.importAllDuplicate", { count: skipped }));
+ } catch {
+ message.error(t("prompts.importFailed"));
+ } finally {
+ setImporting(false);
+ if (importInputRef.current) importInputRef.current.value = "";
+ }
+ };
+
  const handleListScroll = (event: UIEvent<HTMLDivElement>) => {
  const target = event.currentTarget;
  if (query.hasNextPage && !query.isFetchingNextPage && target.scrollTop + target.clientHeight >= target.scrollHeight - 160) void query.fetchNextPage();
@@ -79,7 +119,21 @@ export default function PromptsPage() {
  <div className="flex h-full flex-col overflow-hidden bg-background text-foreground ">
  <main className="min-h-0 flex-1 overflow-y-auto bg-background px-5 py-7 sm:px-8 sm:py-9" onScroll={handleListScroll}>
  <div className="mx-auto max-w-7xl">
- <PageHeader title={t("prompts.title")} description={t("prompts.total", { count: totalPrompts })} className="border-b border-border pb-5" />
+ <PageHeader
+ title={t("prompts.title")}
+ description={t("prompts.total", { count: totalPrompts })}
+ className="border-b border-border pb-5"
+ actions={
+ <>
+ <Button disabled={!hydrated || importing} loading={importing} icon={<FileUp className="size-4" />} onClick={() => importInputRef.current?.click()}>
+ {t("prompts.import")}
+ </Button>
+ <Button disabled={!hydrated || exporting || savedPrompts.length === 0} loading={exporting} icon={<Download className="size-4" />} onClick={() => void handleExport()}>
+ {t("prompts.export")}
+ </Button>
+ </>
+ }
+ />
  <div className="mt-5 grid items-start gap-5 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8">
  <aside className="flex flex-col border-b border-border pb-5 lg:sticky lg:top-0 lg:border-b-0 lg:border-r lg:pb-8 lg:pr-5">
  {/* 滚动区只包筛选芯片；「展开/收起」留在外面，否则在窄屏被 max-h 裁掉点不到 */}
@@ -106,17 +160,14 @@ export default function PromptsPage() {
  <Input size="large" prefix={<Search className="size-4 text-muted-foreground" />} value={titleKeyword} placeholder={t("prompts.search")} onChange={(event) => setTitleKeyword(event.target.value)} />
  {query.isLoading ? <div className="flex h-60 items-center justify-center"><Spin /></div> : null}
  {!query.isLoading ? <div className="mt-5"><PromptGrid items={promptItems} onOpen={setSelectedPrompt} renderActions={(item) => (
+ item.sourceId === LOCAL_PROMPT_SOURCE_ID ? (
  <div className="flex items-center gap-1">
- <Button type="text" size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => savePromptAsset(item)}>{t("common.addToAssets")}</Button>
- {item.sourceId === LOCAL_PROMPT_SOURCE_ID ? (
- <>
  <Button type="text" size="small" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(item)}>{t("common.edit")}</Button>
  <Popconfirm title={t("prompts.deleteHint")} okText={t("common.delete")} cancelText={t("common.cancel")} onConfirm={() => deletePrompt(item)}>
- <Button type="text" size="small" danger icon={<Trash2 className="size-3.5" />} />
+ <Button type="text" size="small" danger icon={<Trash2 className="size-3.5" />}>{t("common.delete")}</Button>
  </Popconfirm>
- </>
- ) : null}
  </div>
+ ) : null
  )} onCopy={(item) => copyText(item.prompt, t("common.promptCopied"))} emptyText={t("prompts.empty")} /></div> : null}
  <div className="mt-6 text-center text-xs text-muted-foreground">{query.isFetchingNextPage ? t("prompts.loading") : query.hasNextPage ? t("prompts.loadMore") : promptItems.length > 0 ? t("prompts.end") : null}</div>
  </section>
@@ -124,6 +175,7 @@ export default function PromptsPage() {
  </div>
  </main>
 
+ <input ref={importInputRef} type="file" accept="application/zip,.zip,application/json,.json" className="hidden" onChange={(event) => void handleImport(event.target.files?.[0])} />
  <PromptDetailDialog prompt={selectedPrompt} onClose={() => setSelectedPrompt(null)} onCopy={(prompt) => copyText(prompt, t("common.promptCopied"))} onSaveAsset={savePromptAsset} />
  <PromptTemplateDialog
  open={Boolean(editing)}

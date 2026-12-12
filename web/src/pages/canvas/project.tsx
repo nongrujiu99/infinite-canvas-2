@@ -8,14 +8,14 @@ import { useTranslation } from "react-i18next";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@/services/api/image";
 import { requestAudioGeneration, storeGeneratedAudio } from "@/services/api/audio";
 import { createVideoGenerationTask, isVideoTaskFailed, storeGeneratedVideo, waitForVideoGenerationTask } from "@/services/api/video";
-import { defaultConfig, resolveModelScript, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { defaultConfig, resolveModelChannel, resolveModelScript, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { cloneStoredImage, ensureImagePreview, imageToDataUrl, resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
 import { readImageMeta } from "@/lib/image-utils";
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
 import { buildReverseSystemPrompt, normalizeReverseLanguage, resolveReversePrompt } from "@/lib/reverse-instruction";
-import { computeMediaSize, inferMediaRatio, inferMediaScale, parsePixelSize } from "@/lib/media-size";
+import { computeMediaSize, inferMediaRatio, inferMediaScale, mediaRatioOptionsForModel, parsePixelSize, usesAspectRatioImageParams } from "@/lib/media-size";
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { usePromptLibraryStore } from "@/stores/use-prompt-library-store";
@@ -205,9 +205,16 @@ function applyGeneratedVideo(item: CanvasNodeData, video: UploadedFile, extra: C
  };
 }
 
-function imageResolutionMismatch(requestedSize: string, actualWidth: number, actualHeight: number) {
+function imageResolutionMismatch(requestedSize: string, actualWidth: number, actualHeight: number, generationConfig?: AiConfig) {
  const requested = parsePixelSize(requestedSize);
  if (!requested || (requested.width === actualWidth && requested.height === actualHeight)) return "";
+ if (generationConfig && usesAspectRatioImageParams(generationConfig.model, resolveModelChannel(generationConfig, generationConfig.model).apiFormat)) {
+ const requestedRatio = requested.width / requested.height;
+ const actualRatio = actualWidth / actualHeight;
+ if (Math.abs(requestedRatio - actualRatio) / Math.max(requestedRatio, actualRatio) <= 0.08 && inferMediaScale(requestedSize) === inferMediaScale(`${actualWidth}x${actualHeight}`)) {
+ return "";
+ }
+ }
  return `${requested.width}×${requested.height} → ${actualWidth}×${actualHeight}`;
 }
 
@@ -2188,9 +2195,10 @@ function InfiniteCanvasPage() {
  async (node: CanvasNodeData, payload: CanvasImageMaskEditPayload) => {
  if (!node.metadata?.content) return;
  const operation = activeOperationNodeId ? nodesRef.current.find((item) => item.id === activeOperationNodeId) : undefined;
+ const maskRatios = mediaRatioOptionsForModel(payload.model, resolveModelChannel(effectiveConfig, payload.model).apiFormat);
  const sourceRatio = node.metadata?.naturalWidth && node.metadata?.naturalHeight
- ? inferMediaRatio(`${node.metadata.naturalWidth}x${node.metadata.naturalHeight}`)
- : inferMediaRatio(node.metadata?.size || "auto");
+ ? inferMediaRatio(`${node.metadata.naturalWidth}x${node.metadata.naturalHeight}`, "1:1", maskRatios)
+ : inferMediaRatio(node.metadata?.size || "auto", "1:1", maskRatios);
  const baseConfig = buildGenerationConfig(effectiveConfig, undefined, "image");
  const generationConfig = { ...baseConfig, model: payload.model, count: "1", size: computeMediaSize(inferMediaScale(baseConfig.size), sourceRatio) };
  if (payload.generate && !supportsImageEditModel(effectiveConfig, payload.model, "mask", 2)) {
@@ -2397,7 +2405,8 @@ function InfiniteCanvasPage() {
  const superResolveImageNode = useCallback(async (node: CanvasNodeData, payload: CanvasSuperResolvePayload) => {
  if (!node.metadata?.content) return;
  const operation = activeOperationNodeId ? nodesRef.current.find((item) => item.id === activeOperationNodeId) : undefined;
- const ratio = inferMediaRatio(`${node.metadata.naturalWidth || node.width}x${node.metadata.naturalHeight || node.height}`);
+ const superResolveRatios = mediaRatioOptionsForModel(payload.model, resolveModelChannel(effectiveConfig, payload.model).apiFormat);
+ const ratio = inferMediaRatio(`${node.metadata.naturalWidth || node.width}x${node.metadata.naturalHeight || node.height}`, "1:1", superResolveRatios);
  const generationConfig = { ...buildGenerationConfig(effectiveConfig, undefined, "image"), model: payload.model, quality: payload.scale, size: computeMediaSize(payload.scale, ratio), background: "", count: "1" };
  if (!supportsImageEditModel(effectiveConfig, payload.model, "superResolve")) {
  message.error(t("canvas.editors.noCompatibleEditModel"));
@@ -2444,7 +2453,7 @@ function InfiniteCanvasPage() {
  const needsFill = Boolean(requestedSize && sourceMeta.width * sourceMeta.height < requestedSize.width * requestedSize.height);
  const outputDataUrl = needsFill && requestedSize ? await resizeDataUrl(sourceDataUrl, requestedSize.width, requestedSize.height) : sourceDataUrl;
  const uploaded = await uploadImage(outputDataUrl, { signal: controller.signal });
- const resolutionMismatch = imageResolutionMismatch(generationConfig.size, uploaded.width, uploaded.height);
+ const resolutionMismatch = imageResolutionMismatch(generationConfig.size, uploaded.width, uploaded.height, generationConfig);
  if (resolutionMismatch) message.warning(t("canvas.projectPage.resolutionMismatch", { sizes: resolutionMismatch }));
  const size = generatedImageNodeSize(uploaded.width, uploaded.height);
  const primaryImageId = node.metadata?.primaryImageId || node.metadata?.images?.[0]?.id;
@@ -2498,7 +2507,8 @@ function InfiniteCanvasPage() {
  const operation = activeOperationNodeId ? nodesRef.current.find((item) => item.id === activeOperationNodeId) : undefined;
  const parent = operation || node;
  const baseConfig = buildGenerationConfig(effectiveConfig, undefined, "image");
- const ratio = inferMediaRatio(`${node.metadata.naturalWidth || node.width}x${node.metadata.naturalHeight || node.height}`);
+ const angleRatios = mediaRatioOptionsForModel(params.model, resolveModelChannel(effectiveConfig, params.model).apiFormat);
+ const ratio = inferMediaRatio(`${node.metadata.naturalWidth || node.width}x${node.metadata.naturalHeight || node.height}`, "1:1", angleRatios);
  const generationConfig = { ...baseConfig, model: params.model, size: computeMediaSize(inferMediaScale(baseConfig.size), ratio), count: "1" };
  if (!supportsImageEditModel(effectiveConfig, params.model, "angle")) {
  message.error(t("canvas.editors.noCompatibleEditModel"));
@@ -2881,7 +2891,7 @@ function InfiniteCanvasPage() {
  receivedResult = true;
  setNodes((prev) => prev.map((node) => node.id === target.id ? { ...node, metadata: { ...node.metadata, content: image.dataUrl, pendingRemoteResult: true, images: node.metadata?.images?.map((item) => item.id === imageId ? { ...item, content: image.dataUrl, pendingRemoteResult: true } : item) } } : node));
  const uploaded = await uploadImage(image.dataUrl, { signal: runController.signal });
- if (!resolutionMismatch) resolutionMismatch = imageResolutionMismatch(generationConfig.size, uploaded.width, uploaded.height);
+ if (!resolutionMismatch) resolutionMismatch = imageResolutionMismatch(generationConfig.size, uploaded.width, uploaded.height, generationConfig);
  const size = generatedImageNodeSize(uploaded.width, uploaded.height);
  const item: CanvasNodeImage = { id: imageId, status: NODE_STATUS_SUCCESS, content: uploaded.url, storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType };
  setNodes((prev) => prev.map((node) => {
@@ -2988,7 +2998,7 @@ function InfiniteCanvasPage() {
  return { ...node, metadata: { ...node.metadata, content: node.metadata?.primaryImageId ? node.metadata.content : image.dataUrl, pendingRemoteResult: node.metadata?.primaryImageId ? node.metadata.pendingRemoteResult : true, images } };
  }));
  const uploaded = await uploadImage(image.dataUrl, { signal: controller.signal });
- if (!resolutionMismatch) resolutionMismatch = imageResolutionMismatch(generationConfig.size, uploaded.width, uploaded.height);
+ if (!resolutionMismatch) resolutionMismatch = imageResolutionMismatch(generationConfig.size, uploaded.width, uploaded.height, generationConfig);
  const imageSize = generatedImageNodeSize(uploaded.width, uploaded.height);
  const item: CanvasNodeImage = { id: imageId, status: NODE_STATUS_SUCCESS, content: uploaded.url, storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType };
  setNodes((prev) =>
@@ -3473,7 +3483,7 @@ function InfiniteCanvasPage() {
  receivedPaidResult = true;
  setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, ...(imageId ? {} : { content: image.dataUrl, pendingRemoteResult: true }), images: item.metadata?.images?.map((current) => current.id === imageId ? { ...current, content: image.dataUrl, pendingRemoteResult: true } : current) } } : item));
  const uploadedImage = await uploadImage(image.dataUrl, { signal: controller.signal });
- const resolutionMismatch = imageResolutionMismatch(generationConfig.size, uploadedImage.width, uploadedImage.height);
+ const resolutionMismatch = imageResolutionMismatch(generationConfig.size, uploadedImage.width, uploadedImage.height, generationConfig);
  if (resolutionMismatch) message.warning(t("canvas.projectPage.resolutionMismatch", { sizes: resolutionMismatch }));
  const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
  const retryImage: CanvasNodeImage = {

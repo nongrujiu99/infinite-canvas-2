@@ -398,6 +398,102 @@ async function handleSyncPush(request: Request, env: WorkerEnv, ctx: WorkerExecu
     });
 }
 
+async function handleCloudUsage(env: WorkerEnv) {
+    const [stateRow, lastActorRow, entityRows, mediaRows] = await Promise.all([
+        env.DB.prepare("SELECT latest_revision, updated_at FROM workspace_state WHERE workspace_id = ?")
+            .bind(WORKSPACE_ID)
+            .first<{ latest_revision: number; updated_at: string | null }>(),
+        env.DB.prepare(
+            "SELECT updated_by FROM sync_entities WHERE workspace_id = ? AND updated_by IS NOT NULL ORDER BY revision DESC LIMIT 1",
+        )
+            .bind(WORKSPACE_ID)
+            .first<{ updated_by: string | null }>(),
+        env.DB.prepare(
+            `SELECT
+                kind,
+                SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END) AS active_count,
+                SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS deleted_count,
+                COALESCE(SUM(CASE WHEN deleted_at IS NULL AND payload_json IS NOT NULL THEN LENGTH(CAST(payload_json AS BLOB)) ELSE 0 END), 0) AS inline_bytes,
+                SUM(CASE WHEN deleted_at IS NULL AND payload_r2_key IS NOT NULL THEN 1 ELSE 0 END) AS r2_payload_count
+             FROM sync_entities
+             WHERE workspace_id = ?
+             GROUP BY kind`,
+        )
+            .bind(WORKSPACE_ID)
+            .all<{
+                kind: SyncEntityKind;
+                active_count: number;
+                deleted_count: number;
+                inline_bytes: number;
+                r2_payload_count: number;
+            }>(),
+        env.DB.prepare(
+            `SELECT
+                CASE
+                    WHEN storage_key LIKE 'image:%' OR mime_type LIKE 'image/%' THEN 'image'
+                    WHEN storage_key LIKE 'video:%' OR mime_type LIKE 'video/%' THEN 'video'
+                    WHEN storage_key LIKE 'audio:%' OR mime_type LIKE 'audio/%' THEN 'audio'
+                    ELSE 'other'
+                END AS category,
+                COUNT(*) AS file_count,
+                COALESCE(SUM(bytes), 0) AS total_bytes
+             FROM media_objects
+             WHERE workspace_id = ?
+             GROUP BY category`,
+        )
+            .bind(WORKSPACE_ID)
+            .all<{ category: "image" | "video" | "audio" | "other"; file_count: number; total_bytes: number }>(),
+    ]);
+
+    const entityByKind = new Map(entityRows.results.map((row) => [row.kind, row]));
+    const orderedKinds: SyncEntityKind[] = ["canvas_project", "asset", "prompt", "ecom_style", "settings"];
+    const entities = orderedKinds.map((kind) => {
+        const row = entityByKind.get(kind);
+        return {
+            kind,
+            activeCount: Number(row?.active_count || 0),
+            deletedCount: Number(row?.deleted_count || 0),
+            inlineBytes: Number(row?.inline_bytes || 0),
+            r2PayloadCount: Number(row?.r2_payload_count || 0),
+        };
+    });
+
+    const mediaByCategory = new Map(mediaRows.results.map((row) => [row.category, row]));
+    const orderedMedia: Array<"image" | "video" | "audio" | "other"> = ["image", "video", "audio", "other"];
+    const media = orderedMedia.map((category) => {
+        const row = mediaByCategory.get(category);
+        return {
+            category,
+            count: Number(row?.file_count || 0),
+            bytes: Number(row?.total_bytes || 0),
+        };
+    });
+
+    const inlineBytes = entities.reduce((sum, item) => sum + item.inlineBytes, 0);
+    const entityCount = entities.reduce((sum, item) => sum + item.activeCount, 0);
+    const deletedEntityCount = entities.reduce((sum, item) => sum + item.deletedCount, 0);
+    const r2PayloadCount = entities.reduce((sum, item) => sum + item.r2PayloadCount, 0);
+    const mediaBytes = media.reduce((sum, item) => sum + item.bytes, 0);
+    const mediaCount = media.reduce((sum, item) => sum + item.count, 0);
+
+    return jsonResponse({
+        workspaceId: WORKSPACE_ID,
+        latestRevision: Number(stateRow?.latest_revision || 0),
+        updatedAt: stateRow?.updated_at || null,
+        lastUpdatedBy: lastActorRow?.updated_by || null,
+        totalBytes: inlineBytes + mediaBytes,
+        inlineBytes,
+        mediaBytes,
+        mediaCount,
+        entityCount,
+        deletedEntityCount,
+        r2PayloadCount,
+        maxMediaBytes: MAX_MEDIA_BYTES,
+        entities,
+        media,
+    });
+}
+
 export default {
     async fetch(request: Request, env: WorkerEnv, ctx: WorkerExecutionContext): Promise<Response> {
         const url = new URL(request.url);
@@ -444,6 +540,10 @@ export default {
                 }
 
                 await ensureLocalSchema(request, env);
+
+                if (url.pathname === "/cloud/api/usage" && request.method === "GET") {
+                    return await handleCloudUsage(env);
+                }
 
                 if (url.pathname === "/cloud/api/media/check" && request.method === "POST") {
                     return await handleMediaCheck(request, env);

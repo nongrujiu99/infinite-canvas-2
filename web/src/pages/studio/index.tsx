@@ -14,7 +14,7 @@ import { buildEcomPrompt, normalizeExtraPrompt } from "@/lib/ecom/prompt-builder
 import { paletteOf, pickPaletteForProduct } from "@/lib/ecom/style-match";
 import { useEcomStyle } from "@/lib/ecom/use-style";
 import { imageHasAlphaChannel } from "@/lib/image-mime";
-import { adaptMediaSizeToModel, imageSizePresets, parsePixelSize } from "@/lib/media-size";
+import { adaptMediaSizeToModel, imageSizePresets, inferMediaRatio, inferMediaScale, parsePixelSize } from "@/lib/media-size";
 import { cn } from "@/lib/utils";
 import { digestAngleOf } from "@/services/api/ecom";
 import { ECOM_ENDPOINT_LABEL, requestEcomImage, type EcomImageOutput } from "@/services/api/ecom-image";
@@ -75,7 +75,6 @@ export default function EcomStudioPage() {
     const generating = currentRun.generating;
     const visibleGenerateError = currentRun.error;
     const setTargetAngle = useEcomStudioStore((state) => state.setTargetAngle);
-    const setModel = useEcomStudioStore((state) => state.setModel);
     const deliverResult = useEcomStudioStore((state) => state.deliverResult);
     const beginRun = useEcomStudioStore((state) => state.beginRun);
     const endRun = useEcomStudioStore((state) => state.endRun);
@@ -103,6 +102,22 @@ export default function EcomStudioPage() {
     const promptText = promptDraft.trim();
     // 产品图看产品图 + 配方；自由生图只看提示词——参考图是可选的，没有就是纯文生图
     const ready = isProduct ? Boolean(productImage && style && channelReady) : Boolean(promptText && channelReady);
+
+    const handleModelChange = useCallback(
+        (nextModel: string, target: "product" | "free") => {
+            const store = useEcomStudioStore.getState();
+            const current = store.outputByEntry[target];
+            const nextApiFormat = resolveModelChannel(config, nextModel).apiFormat;
+            const rawSize = imageSizePresets[current.scale]?.[current.ratio] ?? current.ratio;
+            const adapted = adaptMediaSizeToModel(rawSize, nextModel, nextApiFormat);
+            const nextRatio = inferMediaRatio(adapted, current.ratio);
+            const nextScale = inferMediaScale(adapted);
+            store.setModel(nextModel, target);
+            if (nextRatio !== "auto" && nextRatio !== current.ratio) store.setRatio(nextRatio, target);
+            if (nextScale !== "auto" && nextScale !== current.scale) store.setScale(nextScale, target);
+        },
+        [config],
+    );
 
     const buildRequestConfig = useCallback((): AiConfig => {
         const rawSize = imageSizePresets[scale]?.[ratio] ?? imageSizePresets["2k"]["1:1"];
@@ -245,7 +260,7 @@ export default function EcomStudioPage() {
                     prompt,
                     ...snapshot,
                     ratio: runRatio,
-                    requestSize: imageSizePresets[runScale]?.[runRatio] ?? "",
+                    requestSize: requestConfig.size || imageSizePresets[runScale]?.[runRatio] || "",
                     createdAt: new Date().toISOString(),
                 });
             };
@@ -411,7 +426,7 @@ export default function EcomStudioPage() {
                                             </div>
                                         </div>
                                         {/* 03 输出参数（一排四格 + 原位弹出机位/构图浮层） */}
-                                        <StudioSettings config={config} onModelChange={(value) => setModel(value, "product")} />
+                                        <StudioSettings config={config} onModelChange={(value) => handleModelChange(value, "product")} />
                                     </div>
                                 ) : (
                                     /*
@@ -427,7 +442,7 @@ export default function EcomStudioPage() {
                                             </div>
                                         </StudioSection>
                                         <StudioSection index="02" title={t("studio.settings.outputTitle")}>
-                                            <OutputSettings config={config} onModelChange={(value) => setModel(value, "free")} />
+                                            <OutputSettings config={config} onModelChange={(value) => handleModelChange(value, "free")} />
                                         </StudioSection>
                                     </div>
                                 )}

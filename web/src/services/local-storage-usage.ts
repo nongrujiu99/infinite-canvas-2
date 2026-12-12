@@ -7,6 +7,49 @@ export async function readLocalStorageUsage(): Promise<LocalStorageUsage> {
     return { usage: estimate.usage!, quota: estimate.quota!, contentBytes: database.bytes, databases: [database] };
 }
 
+export function clearLocalStorageStore(databaseName: string, storeName: string) {
+    return clearDatabaseStores(databaseName, [storeName]);
+}
+
+export function clearAllLocalStorage(databaseName = "infinite-canvas") {
+    return clearDatabaseStores(databaseName);
+}
+
+/**
+ * 通过读写事务逐个 clear 对象仓库，避免 deleteDatabase 在已有连接（localforage 实例）
+ * 未关闭时触发 onblocked 卡死。
+ */
+function clearDatabaseStores(databaseName: string, targetStores?: string[]) {
+    return new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open(databaseName);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+            const database = request.result;
+            const existing = Array.from(database.objectStoreNames);
+            const names = targetStores ? targetStores.filter((name) => existing.includes(name)) : existing;
+            if (!names.length) {
+                database.close();
+                resolve();
+                return;
+            }
+            const transaction = database.transaction(names, "readwrite");
+            transaction.onerror = () => {
+                database.close();
+                reject(transaction.error);
+            };
+            transaction.onabort = () => {
+                database.close();
+                reject(transaction.error || new Error("clear aborted"));
+            };
+            transaction.oncomplete = () => {
+                database.close();
+                resolve();
+            };
+            names.forEach((name) => transaction.objectStore(name).clear());
+        };
+    });
+}
+
 function readDatabaseUsage(name: string) {
     return new Promise<IndexedDbDatabaseUsage>((resolve, reject) => {
         const request = indexedDB.open(name);

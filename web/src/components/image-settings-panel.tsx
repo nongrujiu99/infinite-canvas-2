@@ -6,7 +6,7 @@ import i18n from "@/i18n";
 import { OptionPill } from "@/components/settings-panel-primitives";
 import { type CanvasTheme } from "@/lib/canvas-theme";
 import { supportsTransparentBackground } from "@/lib/image-model-capabilities";
-import { computeMediaSize, inferMediaRatio, inferMediaScale, mediaRatioOptions, mediaRatioOptionsForModel, mediaScaleOptions, readMediaDimensions } from "@/lib/media-size";
+import { computeMediaSize, inferMediaRatio, inferMediaScale, mediaRatioOptions, mediaRatioOptionsForModel, mediaScaleOptions, mediaScaleOptionsForModel, readMediaDimensions } from "@/lib/media-size";
 import { resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 
 const qualityOptions = [
@@ -42,8 +42,10 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
  const transparentSupported = supportsTransparentBackground(activeImageModel);
  const transparentBackground = transparentSupported && config.background === "transparent";
  const selectedScale = inferMediaScale(activeSize);
- const selectedRatio = inferMediaRatio(activeSize);
- const ratioOptions = mediaRatioOptionsForModel(config.model || config.imageModel, resolveModelChannel(config, config.model || config.imageModel).apiFormat);
+ const activeApiFormat = resolveModelChannel(config, activeImageModel).apiFormat;
+ const ratioOptions = mediaRatioOptionsForModel(activeImageModel, activeApiFormat);
+ const scaleOptions = mediaScaleOptionsForModel(activeImageModel, activeApiFormat);
+ const selectedRatio = inferMediaRatio(activeSize, "1:1", ratioOptions);
  const dimensions = readMediaDimensions(activeSize, selectedScale, selectedRatio);
  const applySize = (scale: string, ratio: string) => onConfigChange("size", computeMediaSize(scale, ratio));
  const selectScale = (scale: string) => applySize(scale, selectedRatio === "auto" ? "1:1" : selectedRatio);
@@ -98,7 +100,7 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
  <div className="space-y-2.5">
  <SettingTitle color={theme.node.muted}>{t("settingsPanels.image.resolution")}</SettingTitle>
  <div className="grid grid-cols-4 gap-2.5">
- {mediaScaleOptions.map((value) => (
+ {scaleOptions.map((value) => (
  <OptionPill key={value} selected={selectedScale === value} theme={theme} onClick={() => selectScale(value)}>
  {value === "auto" ? t("settingsPanels.common.auto") : value}
  </OptionPill>

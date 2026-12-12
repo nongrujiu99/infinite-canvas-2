@@ -33,11 +33,24 @@ export type DeletedPrompt = {
     deletedAt: string;
 };
 
+export type PromptImportInput = {
+    id?: string;
+    title: string;
+    prompt: string;
+    coverUrl: string;
+    coverStorageKey?: string;
+    category: string;
+    tags: string[];
+    createdAt?: string;
+    updatedAt?: string;
+};
+
 type PromptLibraryStore = {
     hydrated: boolean;
     prompts: SavedPrompt[];
     deletedPrompts: DeletedPrompt[];
     addPrompt: (prompt: Omit<SavedPrompt, "id" | "createdAt" | "updatedAt">) => string;
+    importPrompts: (items: PromptImportInput[]) => { imported: number; skipped: number };
     updatePrompt: (id: string, patch: Partial<Omit<SavedPrompt, "id" | "createdAt">>) => void;
     removePrompt: (id: string) => void;
     replacePrompts: (prompts: SavedPrompt[], deletedPrompts?: DeletedPrompt[]) => void;
@@ -125,6 +138,52 @@ export const usePromptLibraryStore = create<PromptLibraryStore>()(
                 const now = new Date().toISOString();
                 set((state) => ({ prompts: [{ ...prompt, id, createdAt: now, updatedAt: now }, ...state.prompts] }));
                 return id;
+            },
+            importPrompts: (items) => {
+                let imported = 0;
+                let skipped = 0;
+                set((state) => {
+                    const now = new Date().toISOString();
+                    const existingIds = new Set(state.prompts.map((item) => item.id));
+                    const existingSignatures = new Set(state.prompts.map((item) => `${item.title}\0${item.prompt}`));
+                    const added: SavedPrompt[] = [];
+                    const revivedIds = new Set<string>();
+
+                    for (const item of items) {
+                        const prompt = item.prompt.trim();
+                        if (!prompt) continue;
+                        const title = item.title.trim() || prompt.slice(0, 28);
+                        const signature = `${title}\0${prompt}`;
+                        if ((item.id && existingIds.has(item.id)) || existingSignatures.has(signature)) {
+                            skipped += 1;
+                            continue;
+                        }
+                        const id = item.id && !existingIds.has(item.id) ? item.id : nanoid();
+                        existingIds.add(id);
+                        existingSignatures.add(signature);
+                        revivedIds.add(id);
+                        added.push({
+                            id,
+                            title,
+                            prompt,
+                            coverUrl: item.coverUrl || "",
+                            ...(item.coverStorageKey ? { coverStorageKey: item.coverStorageKey } : {}),
+                            category: item.category || "",
+                            tags: item.tags || [],
+                            createdAt: item.createdAt || now,
+                            updatedAt: item.updatedAt || now,
+                        });
+                        imported += 1;
+                    }
+
+                    if (!added.length) return state;
+                    return {
+                        prompts: [...added, ...state.prompts],
+                        // 重新导入曾经删过的同 ID 条目时移出删除墓碑，避免云同步把它重新删掉
+                        deletedPrompts: (state.deletedPrompts || []).filter((item) => !revivedIds.has(item.id)),
+                    };
+                });
+                return { imported, skipped };
             },
             updatePrompt: (id, patch) =>
                 set((state) => ({

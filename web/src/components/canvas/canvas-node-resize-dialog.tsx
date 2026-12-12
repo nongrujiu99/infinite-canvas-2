@@ -7,8 +7,8 @@ import { ModelPicker } from "@/components/model-picker";
 import { imageEditModels, preferredImageEditModel, saveImageEditModel, supportsImageEditModel, supportsSuperResolveScale } from "@/lib/canvas/image-edit-preferences";
 import { MAX_UPSCALE_LONG_EDGE, resolveUpscaleSize, type ImageUpscaleAlgorithm, type ImageUpscaleParams } from "@/lib/canvas/canvas-image-data";
 import { readImageMeta } from "@/lib/image-utils";
-import { computeMediaSize, inferMediaRatio, parsePixelSize } from "@/lib/media-size";
-import type { AiConfig } from "@/stores/use-config-store";
+import { computeMediaSize, inferMediaRatio, mediaRatioOptionsForModel, parsePixelSize } from "@/lib/media-size";
+import { resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 
 export type CanvasResizeMode = "fast" | "ai";
 export type CanvasSuperResolvePayload = { model: string; scale: "1k" | "2k" | "4k" };
@@ -54,7 +54,8 @@ export function CanvasNodeResizeDialog({
  const [tier, setTier] = useState<TargetTier["longEdge"] | null>(null);
  const [model, setModel] = useState(() => preferredImageEditModel(config, "superResolve"));
 
- const ratio = image ? inferMediaRatio(`${image.width}x${image.height}`) : "auto";
+ const modelRatioOptions = useMemo(() => mediaRatioOptionsForModel(model, resolveModelChannel(config, model).apiFormat), [config, model]);
+ const ratio = image ? inferMediaRatio(`${image.width}x${image.height}`, "1:1", modelRatioOptions) : "auto";
  const sourceLongEdge = image ? Math.max(image.width, image.height) : 0;
  const sourceArea = image ? image.width * image.height : 0;
  const editModels = useMemo(() => imageEditModels(config, "superResolve"), [config]);

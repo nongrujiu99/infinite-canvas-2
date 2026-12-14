@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.45.0 - 2026-12-14
+
++ [调整] 画布「图片放大超分」移除本地插值「快速放大」入口，升级为「保真超分 / AI 重绘放大」双入口并新增三档可调强度（轻度保真 25% / 标准增强 50% / 强力重绘 80%，内置模型按模式与强度映射分档提示词，自定义脚本同步透传 `mode`、`strength`、`strengthLevel`、`scale` 参数）；同时不再按原图面积禁用目标分辨率档位，并对按档位出图的模型（Gemini / Vertex / `nano-banana`）自动以 `1K / 2K / 4K` 档位展示。
+
 ## v0.44.1 - 2026-12-12
 
 + [修复] 修复 Cloudflare Worker `stripCredentialsFromSettings` 中 `ch` 对象类型推导丢失索引签名导致 `typecheck` 与自动部署失败的问题。

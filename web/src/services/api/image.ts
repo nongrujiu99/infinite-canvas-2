@@ -123,7 +123,7 @@ type GeminiPayload = {
     promptFeedback?: { blockReason?: string };
 };
 type GeminiStreamState = { buffer: string; text: string; thinking?: string; toolCalls: ResponseToolCall[]; error?: string; pendingThoughtSignature?: string };
-type RequestOptions = { signal?: AbortSignal; mask?: ReferenceImage; maskPrompt?: string; strictFunction?: StrictFunctionOutput; maxOutputTokens?: number };
+type RequestOptions = { signal?: AbortSignal; mask?: ReferenceImage; maskPrompt?: string; strictFunction?: StrictFunctionOutput; maxOutputTokens?: number; scriptParams?: Record<string, unknown> };
 
 export class StructuredOutputError extends Error {
     constructor(message: string, public readonly rawResponse?: string) {
@@ -1481,7 +1481,7 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
                 config: requestConfig,
                 prompt: withSystemPrompt(requestConfig, prompt),
                 images: refs.filter(Boolean) as string[],
-                params: { size: requestSize, quality, count: n, ...(background ? { background } : {}) },
+                params: { size: requestSize, quality, count: n, ...(background ? { background } : {}), ...(options?.scriptParams || {}) },
                 signal: options?.signal,
             });
             return normalizeScriptImages(result).map((dataUrl) => ({ id: nanoid(), dataUrl }));
@@ -1560,7 +1560,7 @@ export async function requestEdit(config: AiConfig, prompt: string, references: 
                 config: requestConfig,
                 prompt: withSystemPrompt(requestConfig, requestPrompt),
                 images: refs,
-                params: { size: requestSize, quality, count: n, ...(background ? { background } : {}) },
+                params: { size: requestSize, quality, count: n, ...(background ? { background } : {}), ...(options?.scriptParams || {}) },
                 signal: options?.signal,
             });
             return normalizeScriptImages(result).map((dataUrl) => ({ id: nanoid(), dataUrl }));

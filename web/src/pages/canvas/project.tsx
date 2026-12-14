@@ -20,7 +20,7 @@ import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { usePromptLibraryStore } from "@/stores/use-prompt-library-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { cropDataUrl, resizeDataUrl, splitDataUrl, upscaleDataUrl, type ImageUpscaleParams } from "@/lib/canvas/canvas-image-data";
+import { cropDataUrl, resizeDataUrl, splitDataUrl } from "@/lib/canvas/canvas-image-data";
 import { fitNodeSize, nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
 import { supportsImageEditModel, supportsSuperResolveScale } from "@/lib/canvas/image-edit-preferences";
 import { captureVideoFrame, type VideoFramePosition } from "@/lib/canvas/canvas-video-frame";
@@ -34,7 +34,7 @@ import { CanvasNodeAngleDialog, type CanvasImageAngleParams } from "@/components
 import { CanvasNodeCropDialog, type CanvasImageCropRect } from "@/components/canvas/canvas-node-crop-dialog";
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "@/components/canvas/canvas-node-mask-edit-dialog";
 import { CanvasNodeSplitDialog, type CanvasImageSplitParams } from "@/components/canvas/canvas-node-split-dialog";
-import { CanvasNodeResizeDialog, type CanvasResizeMode, type CanvasSuperResolvePayload } from "@/components/canvas/canvas-node-resize-dialog";
+import { CanvasNodeResizeDialog, type CanvasSuperResolvePayload } from "@/components/canvas/canvas-node-resize-dialog";
 import { buildNodeGenerationContext, buildNodeGenerationInputs, buildNodeResponseMessages, buildReverseResponseMessages, hydrateNodeGenerationContext, type NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
 import { CanvasSelectionToolbar } from "@/components/canvas/canvas-selection-toolbar";
 import { InfiniteCanvas } from "@/components/canvas/infinite-canvas";
@@ -320,7 +320,6 @@ function InfiniteCanvasPage() {
  const [maskEditNodeId, setMaskEditNodeId] = useState<string | null>(null);
  const [splitNodeId, setSplitNodeId] = useState<string | null>(null);
  const [resizeNodeId, setResizeNodeId] = useState<string | null>(null);
- const [resizeMode, setResizeMode] = useState<CanvasResizeMode>("fast");
  const [angleNodeId, setAngleNodeId] = useState<string | null>(null);
  const [activeOperationNodeId, setActiveOperationNodeId] = useState<string | null>(null);
  const [previewNodeId, setPreviewNodeId] = useState<string | null>(null);
@@ -1969,8 +1968,6 @@ function InfiniteCanvasPage() {
  if (kind === "split") setSplitNodeId(operationSource.id);
  if (kind === "mask") setMaskEditNodeId(operationSource.id);
  if (kind === "upscale" || kind === "superResolve") {
- // 已保存的项目里可能还留着 superResolve 操作节点，统一落到同一个对话框的 AI 模式。
- setResizeMode(kind === "superResolve" ? "ai" : "fast");
  setResizeNodeId(operationSource.id);
  }
  if (kind === "angle") setAngleNodeId(operationSource.id);
@@ -2058,9 +2055,8 @@ function InfiniteCanvasPage() {
  return;
  }
  if (kind === "upscale" || kind === "superResolve") {
- // 放大同样走原地：不摆操作卡片、不产结果节点，旧版本进编辑历史可回退
+ // 放大超分走原地覆盖：不摆操作卡片、不产结果节点，旧版本进编辑历史可回退
  setActiveOperationNodeId(null);
- setResizeMode(kind === "superResolve" ? "ai" : "fast");
  setResizeNodeId(source.id);
  return;
  }
@@ -2362,55 +2358,6 @@ function InfiniteCanvasPage() {
  }));
  }, []);
 
- const upscaleImageNode = useCallback(async (node: CanvasNodeData, params: ImageUpscaleParams) => {
- if (!node.metadata?.content) return;
- const operation = activeOperationNodeId ? nodesRef.current.find((item) => item.id === activeOperationNodeId) : undefined;
- setResizeNodeId(null);
- // 原地放大：不新建结果节点、不摆操作卡片，旧版本收进 editHistory 以便节点内回退
- const previousVersion: CanvasNodeEditVersion = {
- id: nanoid(),
- content: node.metadata.content,
- storageKey: node.metadata.storageKey,
- mimeType: node.metadata.mimeType,
- naturalWidth: node.metadata.naturalWidth,
- naturalHeight: node.metadata.naturalHeight,
- bytes: node.metadata.bytes,
- prompt: node.metadata?.prompt,
- createdAt: Date.now(),
- };
- setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined } } : item));
- try {
- const upscaled = await upscaleDataUrl(node.metadata.content, params);
- const uploaded = await uploadImage(upscaled);
- const size = generatedImageNodeSize(uploaded.width, uploaded.height);
- const primaryImageId = node.metadata?.primaryImageId || node.metadata?.images?.[0]?.id;
- setNodes((prev) => prev.map((item) => item.id === node.id ? {
- ...item,
- width: size.width,
- height: size.height,
- metadata: {
- ...item.metadata,
- ...imageMetadata(uploaded),
- editHistory: [previousVersion, ...(item.metadata?.editHistory || [])].slice(0, EDIT_HISTORY_LIMIT),
- images: item.metadata?.images?.map((current) => current.id === primaryImageId ? { ...current, content: uploaded.url, storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType, status: NODE_STATUS_SUCCESS, errorDetails: undefined } : current),
- pendingRemoteResult: undefined,
- status: NODE_STATUS_SUCCESS,
- errorDetails: undefined,
- },
- } : item));
- if (operation) {
- // 老流程遗留的操作节点：完成后合并进图片节点，不再留一张中间卡片
- setNodes((prev) => prev.filter((item) => item.id !== operation.id));
- setConnections((prev) => prev.filter((connection) => connection.fromNodeId !== operation.id && connection.toNodeId !== operation.id));
- }
- } catch (error) {
- message.error(error instanceof Error ? error.message : t("canvas.projectPage.generationFailed"));
- setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_SUCCESS, errorDetails: undefined } } : item));
- } finally {
- setActiveOperationNodeId(null);
- }
- }, [activeOperationNodeId, message, setConnections, t]);
-
  const superResolveImageNode = useCallback(async (node: CanvasNodeData, payload: CanvasSuperResolvePayload) => {
  if (!node.metadata?.content) return;
  const operation = activeOperationNodeId ? nodesRef.current.find((item) => item.id === activeOperationNodeId) : undefined;
@@ -2429,9 +2376,9 @@ function InfiniteCanvasPage() {
  openConfigDialog(true);
  return;
  }
- // 带自定义脚本的模型通常是真正的超分服务（Real-ESRGAN 之类），按像素重建，
- // 不认「保持主体不变」这类重绘指令，给空提示词交回脚本自己决定。
- const prompt = resolveModelScript(generationConfig, generationConfig.model) ? "" : t("canvas.editors.superResolvePrompt");
+ // 带自定义脚本的模型通常是专用超分服务（Real-ESRGAN 之类），给空提示词并通过 scriptParams 透传模式与强度。
+ const hasCustomScript = Boolean(resolveModelScript(generationConfig, generationConfig.model));
+ const prompt = hasCustomScript ? "" : t(`canvas.editors.superResolvePrompt_${payload.mode}_${payload.strength}`);
  const reference = { id: node.id, name: `${node.title || node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: node.metadata.content, storageKey: node.metadata.storageKey };
  // 原地覆盖：不新建结果节点、不摆操作卡片，旧版本收进 editHistory 以便节点内回退
  const previousVersion: CanvasNodeEditVersion = {
@@ -2451,7 +2398,10 @@ function InfiniteCanvasPage() {
  const controller = startGenerationRequest(node.id, node.id, node.id);
  let receivedResult = false;
  try {
- const image = await requestEdit(generationConfig, prompt, [reference], { signal: controller.signal }).then((items) => items[0]);
+ const image = await requestEdit(generationConfig, prompt, [reference], {
+ signal: controller.signal,
+ scriptParams: { mode: payload.mode, strength: payload.strengthValue, strengthLevel: payload.strength, scale: payload.scale },
+ }).then((items) => items[0]);
  receivedResult = true;
  setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, content: image.dataUrl, storageKey: undefined, pendingRemoteResult: true } } : item));
  const requestedSize = parsePixelSize(generationConfig.size);
@@ -4000,11 +3950,9 @@ function InfiniteCanvasPage() {
  dataUrl={resizeNode.metadata.content}
  config={effectiveConfig}
  open={Boolean(resizeNode)}
- initialMode={resizeMode}
  onMissingConfig={() => openConfigDialog(true)}
  onClose={() => { setResizeNodeId(null); setActiveOperationNodeId(null); }}
- onConfirmFast={(params) => void upscaleImageNode(resizeNode, params)}
- onConfirmAi={(payload) => void superResolveImageNode(resizeNode, payload)}
+ onConfirm={(payload) => void superResolveImageNode(resizeNode, payload)}
  />
  ) : null}
 

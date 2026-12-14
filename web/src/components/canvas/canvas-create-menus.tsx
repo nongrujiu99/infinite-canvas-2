@@ -22,24 +22,29 @@ export type PendingConnectionCreate = {
 
 export function ConnectionCreateMenu({
  pending,
+ screenPosition,
  allowedTypes,
  onCreate,
  onClose,
 }: {
  pending: PendingConnectionCreate;
+ screenPosition?: Position;
  allowedTypes?: CanvasNodeType[];
  onCreate: (type: CanvasNodeType.Image | CanvasNodeType.Text | CanvasNodeType.Config | CanvasNodeType.Video | CanvasNodeType.Audio | CanvasNodeType.Operation, metadata?: CanvasNodeMetadata) => void;
  onClose: () => void;
 }) {
  const theme = canvasThemes[useThemeStore((state) => state.theme)];
  const { t } = useTranslation();
+ const pos = screenPosition || pending.position;
  return (
  <div
  className="thin-scrollbar absolute z-[120] max-h-[70vh] w-[300px] overflow-y-auto rounded-xl border p-3 shadow-2xl backdrop-blur"
  data-connection-create-menu
- style={{ left: pending.position.x, top: pending.position.y, background: theme.node.panel, borderColor: theme.node.stroke, color: theme.node.text }}
+ data-canvas-no-zoom
+ style={{ left: pos.x, top: pos.y, background: theme.node.panel, borderColor: theme.node.stroke, color: theme.node.text }}
  onMouseDown={(event) => event.stopPropagation()}
  onPointerDown={(event) => event.stopPropagation()}
+ onWheel={(event) => event.stopPropagation()}
  >
  <div className="mb-2 flex items-center justify-between px-1">
  <span className="text-sm font-medium" style={{ color: theme.node.muted }}>

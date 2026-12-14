@@ -1,48 +1,56 @@
 ---
 title: 快速开始
-description: 用最少步骤把无限画布跑起来
+description: 在数分钟内完成部署、本地启动与模型渠道配置
 ---
 
 # 快速开始
 
-如果你只是想先把项目跑起来，优先部署或启动 `web/` 前端。
+**Nodeter · 无限画布** 是一款本地优先的浏览器端多模态 AI 创作套件。你可以直接访问线上站点 [nodeter.com](https://nodeter.com)，或按需选择本地开发、Cloudflare Workers、Vercel 与 Docker 等方式部署。
 
-## Vercel 部署
+## 方式一：本地开发启动
 
-在 Vercel 中导入仓库即可，根目录 `vercel.json` 会构建 `web/`。当前版本的 AI 请求由浏览器前台直连用户自己的 OpenAI 兼容地址，不需要额外配置服务端。
-
-## 本地启动
+前置要求：已安装 [Bun](https://bun.sh/) 与 Git。
 
 ```bash
-git clone git@github.com:nongrujiu99/infinite-canvas-2.git
-cd infinite-canvas
-cd web
+git clone https://github.com/nongrujiu99/infinite-canvas-2.git
+cd infinite-canvas-2/web
 bun install
 bun run dev
 ```
 
-启动后访问：
+启动后访问 `http://localhost:3000`。
 
-```text
-http://localhost:3000
-```
+## 方式二：Cloudflare Workers 部署
 
-## Docker 启动
+项目内置 Cloudflare Workers + Static Assets 支持，位于 `web/cloudflare.config.ts` 与 `.github/workflows/cloudflare-deploy.yml`。
 
-如果你需要基于当前源码构建镜像：
+- **静态资源与路由**：通过 Worker 托管前端静态资产，并接管 `/api/*`、`/cloud/*` 与 `/config.js`。
+- **可选云同步**：绑定 Cloudflare D1（`infinite-canvas-db`）与 R2（`infinite-canvas-media`）后，配合 Cloudflare Access 可为团队提供离线优先的公用空间增量同步。
+- **纯本地降级**：未登录或未启用云同步时，全部核心功能仍以纯浏览器本地模式完整运行。
+
+## 方式三：Vercel 与 Docker
+
+- **Vercel**：直接导入仓库即可，根目录 `vercel.json` 会自动构建 `web/` 前端。
+- **Docker**：在仓库根目录运行发布镜像：
 
 ```bash
-docker build -t infinite-canvas .
-docker run --rm -p 3000:3000 infinite-canvas
+docker compose up -d
 ```
 
-## 首次使用建议
+<Callout type="warn">
+Docker 镜像的静态资源路径仍在持续验证中；用于生产环境前，请结合目标反代或域名路径实测确认。
+</Callout>
 
-- 先打开右上角配置弹窗，填入自己的 `Base URL`、`API Key` 和模型名。
-- 如果需要提示词仓库内容，打开 `/prompts` 会由浏览器前端直连拉取并缓存到 IndexedDB。
-- 如果需要跨设备同步画布项目，可在配置弹窗中填写 WebDAV。
+## 首次使用配置
 
-## 说明
+1. **配置模型渠道**：打开右上角 **配置** 弹窗，添加 OpenAI 兼容、Google Gemini 或 Vertex AI 渠道，填入 `Base URL`、`API Key` 并拉取或填写模型列表。
+2. **选择合适的工作台**：
+   - `/canvas`（**无限画布**）：节点连线、多模态工作流编排与图像处理。
+   - `/image`（**图像工作台**）：产品场景直出与自由生图工作台。
+   - `/agent`（**对话工作台**）：多步工具调用与结果墙协同创作。
+   - `/assets`（**我的资产**）：管理本地素材与可复用的提示词库（支持带封面图 ZIP 导入导出）。
+3. **按需开启跨端同步**：可在配置弹窗中设置 WebDAV 同步画布项目，或在 Cloudflare 部署环境中登录开启共享云同步。
 
-- 当前画布项目和“我的素材”主要保存在浏览器本地；WebDAV 只同步画布项目，并需要用户自行配置。
-- AI API Key 保存在浏览器本地，并由前端直接请求 OpenAI 兼容接口。
+<Callout type="info">
+**数据与密钥边界**：画布项目、我的资产与生成记录默认保存在浏览器本地（IndexedDB / localforage）；AI API Key 仅保存在本机浏览器中并直接请求目标模型接口，绝不会上传至共享同步空间。
+</Callout>

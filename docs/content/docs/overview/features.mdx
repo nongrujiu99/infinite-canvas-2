@@ -1,59 +1,84 @@
 ---
 title: Features
-description: Major features implemented in the current project
+description: Comprehensive overview of Nodeter's four creation studios, multimodal engine, and local-first architecture
 ---
 
 # Features
 
-## Canvas projects
+**Nodeter · Infinite Canvas** unifies node-based workflow orchestration, specialized image generation, conversational agent tooling, and reusable local assets into four integrated browser workspaces.
 
-- Create, rename, duplicate, delete, and batch-manage canvas projects.
-- Export one or more projects as ZIP files and import projects with their media.
-- Keep projects in browser storage and optionally synchronize canvas projects through WebDAV.
+## Four-studio architecture
 
-## Infinite canvas
+| Studio | Route | Focus | Key capabilities |
+| --- | --- | --- | --- |
+| **Infinite Canvas** | `/canvas` | Visual multimodal workflows | 7 node types, batch generation, AI upscaling, ZIP project export/import |
+| **Image Studio** | `/image` | Product scene & freeform creation | Built-in visual recipes, framing canvas, `@` references, reverse prompt, alpha output |
+| **Agent Studio** | `/agent` | Multi-step conversational creation | Tool orchestration, reasoning controls, live model switching, session-isolated results |
+| **My Assets** | `/assets` | Media & prompt library | Image/video/text assets, prompt templates, aggregated sources, cover-bundled ZIP transfer |
 
-- Pan, zoom, reset the view, and switch between selection and pan tools.
-- Use dots, grid lines, or a blank background in light and dark themes.
-- Box-select, multi-select, copy, paste, delete, group, undo, and redo.
-- Connect nodes and inspect related highlights, the minimap, and the element list.
-- Export the whole canvas or selected nodes with their resources.
+---
 
-## Built-in nodes
+## 1. Infinite Canvas (`/canvas`)
 
-- Text nodes edit, generate, or rewrite text and provide prompts to downstream nodes.
-- Image nodes upload, display, download, generate, and edit images; direct batch generation keeps switchable results in one node.
-- Video nodes upload, play, and generate video while retaining asynchronous task state.
-- Audio nodes upload, play, and generate audio.
-- Generation nodes combine upstream text and media with text, image, video, or audio settings; image mode creates or reuses result nodes for the configured count.
-- Group nodes organize content and expose populated child nodes as generation input.
-- Image-operation nodes support crop, split, mask, upscale, angle, reverse-prompt, and video-frame workflows.
+### Projects & viewport
+- **Multi-project workspace**: Create, rename, duplicate, delete, and batch-manage projects; export single or multiple projects as ZIP bundles with linked media.
+- **Responsive canvas controls**: Pan, zoom, fit view, minimap, element inspector, relation highlights, dot/grid/blank backgrounds, and light/dark themes.
+- **Editing & history**: Box selection, multi-select, copy/paste, grouping, and undo/redo (`Ctrl+Z` / `Ctrl+Y`).
 
-## AI generation
+### Built-in nodes & image processing
+- **Seven core node types**: Text, Image, Video, Audio, Generation Config (supporting text, image, video, and audio modes with upstream `@` references), Group, and Image Operation nodes.
+- **AI enhancement & editing**:
+  - **Fidelity Upscale / AI Redraw**: Three adjustable strength levels (25% / 50% / 80%), automatic `1K / 2K / 4K` resolution mapping by model capability, and full parameter passthrough for custom scripts.
+  - **Image utilities**: Crop, split, inpainting mask editor, multi-angle generation, reverse-prompt extraction, and video frame capture.
 
-- Configure multiple OpenAI-compatible or Gemini-format channels and models for each capability.
-- Request providers directly from the browser or enable the local proxy when browser cross-origin rules require it.
-- Configure model lists, defaults, aspect ratios, dimensions, quality, counts, reasoning effort, and audio or video parameters.
-- Use custom invocation scripts for provider-specific request formats.
-- Retry failed results and resume polling saved asynchronous video tasks after a refresh.
+See the [Canvas Node Guide](/docs/canvas/canvas-node-manual) and [Canvas Shortcuts](/docs/canvas/canvas-shortcuts) for details.
 
-## Prompts and assets
+---
 
-- Search, filter, inspect, and copy prompts, then insert them into the canvas or save them to My Assets.
-- Manage seven built-in prompt sources or add standard JSON sources, with browser-side caching.
-- Store reusable text, image, and video assets in the browser and insert them into a canvas.
+## 2. Image Studio (`/image`)
 
-See [Third-party Prompt Sources](/docs/overview/third-party-prompt-repositories) for the built-in source list.
+Image Studio runs two isolated entries—**Product Scene** and **Freeform**—each maintaining its own output parameters, generation state, and error handling while sharing the right-hand result wall.
 
-## Configuration, storage, and sync
+### Product Scene
+- **Visual recipes**: Four curated built-in recipes with a custom style editor and category matching.
+- **Framing & camera perspective**: Dedicated drag-to-frame stage, unified camera angle selector, framing presets, single-camera perspective alignment, and precision lock masks for transparent product cutouts.
 
-- Import or export channels, default models, generation preferences, prompt sources, and WebDAV settings.
-- Store canvas projects, assets, generation history, and API credentials primarily in the browser.
-- Use WebDAV only as optional canvas-project synchronization; the project does not provide cloud accounts or cloud asset storage.
-- Treat exported configuration files as sensitive because they contain API keys and WebDAV credentials.
+### Freeform
+- **Reference image workflow**: Up to 4 reference slots with full-size preview (rotate, flip, zoom), drag-to-reorder, clipboard paste, single-image reverse prompting, and drag-or-click reuse directly from generated results.
+- **Prompt utilities**: `@` reference chips (automatically renumbered on reorder/removal), one-click prompt optimization with undo, and shared Prompt Library picker.
+- **Advanced output**: Model-aware transparent background (`background: transparent`), extended aspect ratios, and `1K–4K` resolution support.
 
-## Current limitations
+---
 
-- API credentials are stored in the browser and are appropriate only for personal or trusted environments.
-- The canvas is desktop-oriented and does not yet provide complete mobile touch support.
-- Production Docker static-resource paths still require broader deployment verification.
+## 3. Agent Studio (`/agent`)
+
+- **Multi-step tool orchestration**: Automatically plans and invokes image generation and editing tools in conversation, with inline chat/image model pickers and reasoning effort selector.
+- **Session-isolated result wall**: Displays generated images in a 3-column grid isolated per conversation, with actions to save to templates/assets, download, or delete (aborting active runs and cleaning up local media when a thread is deleted).
+
+---
+
+## 4. My Assets (`/assets`)
+
+- **Materials tab**: Store and manage reusable images, videos, and text snippets locally with type/tag/keyword filtering, batch upload, preview, metadata editing, and download.
+- **Prompts tab**: Shared across canvas nodes and Image Studio, supporting manual template creation, custom cover images, 7 built-in third-party repositories, and custom JSON sources (see [Third-party Prompt Sources](/docs/overview/third-party-prompt-repositories)).
+- **Cover-bundled ZIP transfer**: Export prompts alongside deduplicated local cover images into a single ZIP archive, and import back with automatic local media restoration.
+
+---
+
+## 5. Multimodal provider engine
+
+- **Broad protocol support**: Configure multiple OpenAI-compatible, native Google Gemini, or Vertex AI channels for text, image, video, and audio models (including `gemini-nano-banana-3` extended aspect ratios and `1K–4K` scales).
+- **Custom scripts & proxy**: Run custom invocation scripts for non-standard endpoints, and enable the optional `canvas-proxy` when browser CORS policies require it.
+- **Resilient execution**: Built-in request serialization, 429 rate-limit backoff retries, base64/MIME normalization, and persistent async video task polling.
+
+---
+
+## 6. Storage, sync & boundaries
+
+- **Local-first storage**: Canvas projects, assets, generation history, and preferences are stored locally in the browser (IndexedDB / `localforage`), with per-store usage inspection and selective clearing under **Settings → Local Storage**.
+- **Optional synchronization**:
+  - **WebDAV**: User-configured WebDAV synchronization for canvas projects.
+  - **Cloudflare D1 + R2**: When deployed to Cloudflare Workers with Cloudflare Access, signed-in users can enable offline-first shared workspace sync and inspect live D1/R2 usage.
+- **Security & current limitations**:
+  - **Local-only credentials**: AI API keys stay strictly on the local device and are never synced to cloud storage; exported full configuration files contain sensitive credentials and should not be shared publicly.
+  - **Environment notes**: Designed primarily for desktop browsers; mobile touch interactions and production Docker static-resource paths require further validation.

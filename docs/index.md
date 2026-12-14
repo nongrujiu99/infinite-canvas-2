@@ -24,11 +24,12 @@
 
 ## Project Progress
 
+- [AI Engineering Memory & Pitfalls](./ai-memory.md)
 - [Changelog](/docs/progress/changelog)
 - [Pending Tests](/docs/progress/pending-test)
 - [TODO](/docs/progress/todo)
 
 ## Notes
 
-- Canvas projects and My Assets are primarily stored in the browser. WebDAV can be configured for cross-device synchronization.
-- The AI API key is stored in the browser, which sends requests directly to OpenAI-compatible endpoints.
+- Canvas projects and My Assets are primarily stored in the browser. WebDAV or Cloudflare D1/R2 shared sync (when deployed on Cloudflare Workers) can be used for cross-device synchronization.
+- AI API keys stay strictly in the local browser, which sends requests directly to configured model endpoints and never syncs keys to shared cloud storage.

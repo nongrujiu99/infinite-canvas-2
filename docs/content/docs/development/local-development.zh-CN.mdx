@@ -1,13 +1,22 @@
 ---
 title: 本地开发
-description: 前端优先的本地开发方式
+description: 工程目录结构、前端开发命令与 Cloudflare Worker 本地调试指南
 ---
 
 # 本地开发
 
-当前主应用以 `web/` 前端为主，AI 请求由浏览器前台直连用户自己的 OpenAI 兼容接口。
+本项目采用前端优先（Local-First）架构，主应用位于 `web/`，可选后端能力以 Cloudflare Workers（`web/worker/`）及轻量本地代理（`canvas-proxy/`）形式提供。
 
-## 1. 启动前端
+## 仓库结构
+
+| 目录 | 说明 |
+| --- | --- |
+| `web/` | 主应用前端（React 19 + Vite + TypeScript + Ant Design + Tailwind + Zustand） |
+| `web/worker/` | Cloudflare Workers 服务端代码，提供云端同步（D1 + R2）与 Access 鉴权 |
+| `docs/` | 官方文档站（Next.js + Fumadocs，中英文双语） |
+| `canvas-proxy/` | 可选本地代理服务，用于解决部分模型渠道或 WebDAV 的浏览器跨域限制 |
+
+## 1. 启动主应用前端
 
 ```bash
 cd web
@@ -15,26 +24,27 @@ bun install
 bun run dev
 ```
 
-前端默认访问：
+启动后访问 `http://localhost:3000`，在右上角 **配置** 中填入模型渠道的 `Base URL`、`API Key` 与模型列表。第三方提示词库与 WebDAV 默认由浏览器前端直连；启用本地代理后支持的请求将自动转发。
 
-```text
-http://localhost:3000
-```
-
-## 2. 配置模型
-
-打开右上角配置弹窗，填写自己的 `Base URL`、`API Key` 和模型名。第三方提示词和 WebDAV 默认由浏览器前端直连；启用可选本地代理后，支持的请求会改由代理转发。
-
-## 3. 启动文档站
-
-如果需要单独调整文档站，在 `docs` 目录执行：
+常用校验与测试命令（在 `web/` 目录执行）：
 
 ```bash
+bun run typecheck   # TypeScript 类型检查
+bun run test        # 运行单元测试
+bun run build       # 构建前端静态资源
+```
+
+## 2. 启动文档站
+
+```bash
+cd docs
+bun install
 bun run dev
 ```
 
-## 常见场景
+## 核心模块索引
 
-- 改画布、页面和交互：主要看 `web/`
-- 改提示词缓存：主要看 `web/src/services/api/prompts.ts`
-- 改文档站内容：主要看 `docs/content/docs/`
+- **路由与页面**：`web/src/router.tsx`、`web/src/pages/canvas/`、`web/src/pages/studio/`、`web/src/pages/agent/`、`web/src/pages/assets/`
+- **状态管理**：`web/src/stores/`（含画布、图像工作台、对话工作台、资产与云同步状态）
+- **外部接口与同步**：`web/src/services/api/`、`web/src/services/cloud-sync-engine.ts`
+- **文档内容**：`docs/content/docs/`

@@ -1471,7 +1471,8 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
     const script = resolveModelScript(config, config.model || config.imageModel);
     if (script) {
         const quality = normalizeQuality(config.quality);
-        const requestSize = resolveRequestSize(quality, config.size);
+        const rawSize = config.size.trim();
+        const requestSize = !rawSize || rawSize.toLowerCase() === "auto" ? undefined : rawSize;
         const background = normalizeBackground(config.background);
         try {
             const refs = await Promise.all((options?.references || []).map((image) => imageToDataUrl(image)));
@@ -1479,7 +1480,7 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
                 capability: "image",
                 script,
                 config: requestConfig,
-                prompt: withSystemPrompt(requestConfig, prompt),
+                prompt: prompt.trim() ? withSystemPrompt(requestConfig, prompt) : "",
                 images: refs.filter(Boolean) as string[],
                 params: { size: requestSize, quality, count: n, ...(background ? { background } : {}), ...(options?.scriptParams || {}) },
                 signal: options?.signal,
@@ -1550,7 +1551,8 @@ export async function requestEdit(config: AiConfig, prompt: string, references: 
     const script = resolveModelScript(config, config.model || config.imageModel);
     if (script) {
         const quality = normalizeQuality(config.quality);
-        const requestSize = resolveRequestSize(quality, config.size);
+        const rawSize = config.size.trim();
+        const requestSize = !rawSize || rawSize.toLowerCase() === "auto" ? undefined : rawSize;
         const background = normalizeBackground(config.background);
         const refs = await Promise.all(references.map((image) => imageToDataUrl(image)));
         try {
@@ -1558,7 +1560,7 @@ export async function requestEdit(config: AiConfig, prompt: string, references: 
                 capability: "image",
                 script,
                 config: requestConfig,
-                prompt: withSystemPrompt(requestConfig, requestPrompt),
+                prompt: requestPrompt ? withSystemPrompt(requestConfig, requestPrompt) : "",
                 images: refs,
                 params: { size: requestSize, quality, count: n, ...(background ? { background } : {}), ...(options?.scriptParams || {}) },
                 signal: options?.signal,

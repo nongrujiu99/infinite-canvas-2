@@ -274,6 +274,7 @@ export const CanvasNode = React.memo(function CanvasNode({
  }, [handleResizeMove]);
 
  const handleResizeMouseDown = (event: React.MouseEvent, corner: ResizeCorner) => {
+ if (event.button !== 0) return;
  event.stopPropagation();
  event.preventDefault();
  onResizeStart(data.id);
@@ -603,7 +604,7 @@ function TextContent({ node, theme, isEditingContent, textareaRef, mentionRefere
  onWheel={(event) => event.stopPropagation()}
  />
  ) : content ? (
- <div className={`thin-scrollbar block h-full w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent ${paddingClass}`} style={textStyle} onWheel={(event) => event.stopPropagation()}>
+ <div data-canvas-allow-wheel className={`thin-scrollbar block h-full w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent ${paddingClass}`} style={textStyle} onWheel={(event) => event.stopPropagation()}>
  {content}
  </div>
  ) : primaryText ? (
@@ -686,7 +687,7 @@ function ExpandedTextCard({ node, text, index, onSetPrimary }: { node: CanvasNod
  >
  {text.content ? (
  <>
- <div className="thin-scrollbar h-full overflow-y-auto whitespace-pre-wrap break-words px-4 pb-4 pt-14 text-sm leading-6" style={{ color: theme.node.text, fontFamily: TEXT_NODE_FONT_FAMILY, fontWeight: 400 }} onWheel={(event) => event.stopPropagation()}>
+ <div data-canvas-allow-wheel className="thin-scrollbar h-full overflow-y-auto whitespace-pre-wrap break-words px-4 pb-4 pt-14 text-sm leading-6" style={{ color: theme.node.text, fontFamily: TEXT_NODE_FONT_FAMILY, fontWeight: 400 }} onWheel={(event) => event.stopPropagation()}>
  {text.content}
  </div>
  <button type="button" className="pointer-events-none absolute right-2.5 top-2.5 flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium opacity-0 transition duration-150 hover:bg-black/5 group-hover/node:pointer-events-auto group-hover/node:opacity-100 dark:hover:bg-white/10" style={{ color: theme.node.text }} onClick={(event) => (event.stopPropagation(), onSetPrimary())}>

@@ -1,38 +1,56 @@
 ---
 title: Quick Start
-description: Run Infinite Canvas in a few steps
+description: Deploy, run locally, and configure model providers in minutes
 ---
 
 # Quick Start
 
-To try the project, deploy or start the `web/` frontend.
+**Nodeter · Infinite Canvas** is a local-first multimodal AI creation suite running in the browser. You can try the hosted instance at [nodeter.com](https://nodeter.com), or run it locally and deploy to your own infrastructure.
 
-## Deploy with Vercel
+## Option 1: Run locally
 
-Import the repository into Vercel. The root `vercel.json` builds `web/`. AI requests are sent directly from the browser to your OpenAI-compatible endpoint, so no additional application server is required.
-
-## Run locally
+Prerequisites: [Bun](https://bun.sh/) and Git.
 
 ```bash
-git clone git@github.com:nongrujiu99/infinite-canvas-2.git
-cd infinite-canvas/web
+git clone https://github.com/nongrujiu99/infinite-canvas-2.git
+cd infinite-canvas-2/web
 bun install
 bun run dev
 ```
 
-Open `http://localhost:3000`.
+Open `http://localhost:3000` in your browser.
 
-## Run with Docker
+## Option 2: Deploy on Cloudflare Workers
+
+Cloudflare Workers + Static Assets deployment is configured out of the box via `web/cloudflare.config.ts` and `.github/workflows/cloudflare-deploy.yml`.
+
+- **Assets & Worker routing**: Serves the SPA bundle and handles `/api/*`, `/cloud/*`, and `/config.js`.
+- **Optional shared sync**: Binding Cloudflare D1 (`infinite-canvas-db`) and R2 (`infinite-canvas-media`) with Cloudflare Access enables offline-first incremental sync across a shared workspace.
+- **Local-first fallback**: Without signing in, all workspaces operate in full local-only mode.
+
+## Option 3: Vercel & Docker
+
+- **Vercel**: Import the repository into Vercel; the root `vercel.json` builds `web/` automatically.
+- **Docker**: Run the published image from the repository root:
 
 ```bash
-docker build -t infinite-canvas .
-docker run --rm -p 3000:3000 infinite-canvas
+docker compose up -d
 ```
 
-## First-time setup
+<Callout type="warn">
+Production Docker static-resource paths still require broader deployment verification before relying on them in complex reverse-proxy setups.
+</Callout>
 
-- Open Settings and enter your `Base URL`, `API Key`, and model names.
-- Open `/prompts` to fetch prompt repositories directly from the browser and cache them in IndexedDB.
-- Configure WebDAV if you want to synchronize canvas projects across devices.
+## Initial setup
 
-Canvas projects and My Assets are primarily stored in the browser; WebDAV synchronizes canvas projects only. The API key is also stored locally and used by the browser to call OpenAI-compatible endpoints directly.
+1. **Configure AI providers**: Open **Settings** in the top-right corner, add an OpenAI-compatible, Google Gemini, or Vertex AI provider with your `Base URL` and `API Key`, and fetch or assign models.
+2. **Navigate the four studios**:
+   - `/canvas` (**Infinite Canvas**): Node-based multimodal orchestration and image operations.
+   - `/image` (**Image Studio**): Isolated Product Scene and Freeform generation workflows.
+   - `/agent` (**Agent Studio**): Multi-step conversational tool orchestration with a session result wall.
+   - `/assets` (**My Assets**): Local media assets and prompt library with cover-bundled ZIP import/export.
+3. **Optional synchronization**: Configure WebDAV for canvas projects in Settings, or sign in on a Cloudflare deployment for D1/R2 workspace sync.
+
+<Callout type="info">
+**Storage & credential boundary**: Canvas projects, assets, and generation records live primarily in your browser (IndexedDB / localforage). AI API keys remain strictly on the local device and are never included in cloud synchronization.
+</Callout>

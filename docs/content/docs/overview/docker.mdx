@@ -9,7 +9,7 @@ description: Deploy Infinite Canvas with Docker Compose
 
 ```bash
 git clone git@github.com:nongrujiu99/infinite-canvas-2.git
-cd infinite-canvas
+cd infinite-canvas-2
 docker compose up -d
 ```
 
@@ -37,7 +37,11 @@ cd docs
 docker compose -f docker-compose.local.yml up -d --build
 ```
 
-The main application container only runs Next.js. Canvases, My Assets, generation history, and API keys are stored in the browser by default, while prompt repositories are fetched directly by the frontend. No persistent data volume is required for this data.
+The main application container serves the built Vite static bundle via Nginx. Canvases, My Assets, generation history, and API keys are stored in the browser by default, while prompt repositories are fetched directly by the frontend. No persistent data volume is required for this data.
+
+<Callout type="warn">
+Production Docker static-resource paths still require broader deployment verification before relying on them in complex reverse-proxy setups.
+</Callout>
 
 ## Optional analytics
 

@@ -20,7 +20,7 @@ import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { usePromptLibraryStore } from "@/stores/use-prompt-library-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { cropDataUrl, resizeDataUrl, splitDataUrl } from "@/lib/canvas/canvas-image-data";
+import { cropDataUrl, resizeDataUrl, resolveUpscaleSize, splitDataUrl } from "@/lib/canvas/canvas-image-data";
 import { fitNodeSize, nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
 import { supportsImageEditModel, supportsSuperResolveScale } from "@/lib/canvas/image-edit-preferences";
 import { captureVideoFrame, type VideoFramePosition } from "@/lib/canvas/canvas-video-frame";
@@ -223,7 +223,48 @@ function generatedImageNodeSize(width: number, height: number) {
  return fitNodeSize(width, height, edge, edge);
 }
 
+function isNodeTransientGenerating(node: CanvasNodeData) {
+ const meta = node.metadata;
+ if (!meta) return false;
+ if (meta.status === NODE_STATUS_LOADING || meta.pendingRemoteResult) return true;
+ if (meta.images?.some((image) => image.status === NODE_STATUS_LOADING || image.pendingRemoteResult)) return true;
+ if (meta.texts?.some((text) => text.status === NODE_STATUS_LOADING)) return true;
+ return false;
+}
+
+function hasGeneratedResult(node: CanvasNodeData) {
+ const meta = node.metadata;
+ if (!meta || meta.status !== NODE_STATUS_SUCCESS || node.type === CanvasNodeType.Config) return false;
+ return Boolean(
+ meta.content ||
+ meta.images?.some((image) => image.status === NODE_STATUS_SUCCESS && image.content) ||
+ meta.texts?.some((text) => text.status === NODE_STATUS_SUCCESS && text.content),
+ );
+}
+
+function mergeGeneratedIntoSnapshot(entry: CanvasHistoryEntry, settledNodes: CanvasNodeData[], currentConnections: CanvasConnection[]): CanvasHistoryEntry {
+ const settledById = new Map(settledNodes.map((node) => [node.id, node]));
+ const seen = new Set<string>();
+ const nextNodes = entry.nodes.map((node) => {
+ const replacement = settledById.get(node.id);
+ if (!replacement) return node;
+ seen.add(node.id);
+ return replacement;
+ });
+ settledNodes.forEach((node) => {
+ if (!seen.has(node.id)) nextNodes.push(node);
+ });
+ const existingConnIds = new Set(entry.connections.map((conn) => conn.id));
+ const extraConnections = currentConnections.filter((conn) => !existingConnIds.has(conn.id) && settledById.has(conn.toNodeId));
+ return {
+ ...entry,
+ nodes: nextNodes,
+ connections: extraConnections.length ? [...entry.connections, ...extraConnections] : entry.connections,
+ };
+}
+
 export default function CanvasPage() {
+ const { id = "" } = useParams();
  const [mounted, setMounted] = useState(false);
 
  useEffect(() => {
@@ -232,7 +273,7 @@ export default function CanvasPage() {
 
  if (!mounted) return <CanvasRefreshShell />;
 
- return <InfiniteCanvasPage />;
+ return <InfiniteCanvasPage key={id} />;
 }
 
 function InfiniteCanvasPage() {
@@ -248,11 +289,11 @@ function InfiniteCanvasPage() {
  const clipboardRef = useRef<CanvasClipboard | null>(null);
  const historyRef = useRef<{ past: CanvasHistoryEntry[]; future: CanvasHistoryEntry[] }>({ past: [], future: [] });
  const lastHistoryRef = useRef<CanvasHistoryEntry | null>(null);
+ const loadingNodeIdsRef = useRef<Set<string>>(new Set());
  const historyCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
  const viewportSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
  const applyingHistoryRef = useRef(false);
  const historyPausedRef = useRef(false);
- const didInitialCenterRef = useRef(false);
  const rafRef = useRef<number | null>(null);
  const nodeDraggingRef = useRef(false);
  const dragRef = useRef<{
@@ -540,6 +581,10 @@ function InfiniteCanvasPage() {
  cancelAnimationFrame(rafRef.current);
  rafRef.current = null;
  }
+ if (focusAnimRef.current) {
+ cancelAnimationFrame(focusAnimRef.current);
+ focusAnimRef.current = null;
+ }
  };
  }, [hydrated, navigate, openProject, projectId]);
 
@@ -552,7 +597,31 @@ function InfiniteCanvasPage() {
 
  useEffect(() => {
  if (!projectLoaded || applyingHistoryRef.current || historyPausedRef.current) return;
+ // 异步生成/落盘中间态绝不录入撤销历史，避免 Ctrl+Z 把刚生成的成品撤回成永久转圈的 loading 节点
+ const currentLoadingIds = nodes.filter(isNodeTransientGenerating).map((node) => node.id);
+ if (currentLoadingIds.length) {
+ currentLoadingIds.forEach((id) => loadingNodeIdsRef.current.add(id));
+ if (historyCommitTimerRef.current) {
+ clearTimeout(historyCommitTimerRef.current);
+ historyCommitTimerRef.current = null;
+ }
+ return;
+ }
+
  const next = createHistoryEntry();
+ // 异步生成刚结束：把已完成的成品合并进当前基线与已有历史快照，不压入“无图状态”，避免 Ctrl+Z 误把生成好的图撤没
+ if (loadingNodeIdsRef.current.size) {
+ const settledIds = new Set(loadingNodeIdsRef.current);
+ loadingNodeIdsRef.current.clear();
+ const settledResults = nodes.filter((node) => settledIds.has(node.id) && hasGeneratedResult(node));
+ if (settledResults.length) {
+ historyRef.current.past = historyRef.current.past.map((entry) => mergeGeneratedIntoSnapshot(entry, settledResults, connections));
+ historyRef.current.future = historyRef.current.future.map((entry) => mergeGeneratedIntoSnapshot(entry, settledResults, connections));
+ }
+ lastHistoryRef.current = next;
+ return;
+ }
+
  const previous = lastHistoryRef.current;
  if (
  previous?.nodes === next.nodes &&
@@ -595,9 +664,20 @@ function InfiniteCanvasPage() {
  viewportSaveTimerRef.current = null;
  }, 500);
  return () => {
- if (viewportSaveTimerRef.current) clearTimeout(viewportSaveTimerRef.current);
+ if (viewportSaveTimerRef.current) {
+ clearTimeout(viewportSaveTimerRef.current);
+ viewportSaveTimerRef.current = null;
+ }
  };
  }, [projectId, projectLoaded, updateProject, viewport]);
+
+ // 切项目卸载时若视口防抖还未落盘，立即 flush，防止最后一次平移/缩放丢失
+ useEffect(
+ () => () => {
+ if (projectLoaded) updateProject(projectId, { viewport: viewportRef.current });
+ },
+ [projectId, projectLoaded, updateProject],
+ );
 
  useLayoutEffect(() => {
  nodesRef.current = nodes;
@@ -614,23 +694,20 @@ function InfiniteCanvasPage() {
  }, [selectionBox]);
 
  useEffect(() => {
+ if (!projectLoaded) return;
  const el = containerRef.current;
  if (!el) return;
 
  const updateSize = () => {
  const rect = el.getBoundingClientRect();
- setSize({ width: rect.width, height: rect.height });
- if (!didInitialCenterRef.current) {
- didInitialCenterRef.current = true;
- setViewport({ x: rect.width / 2, y: rect.height / 2, k: 1 });
- }
+ if (rect.width > 0 && rect.height > 0) setSize({ width: rect.width, height: rect.height });
  };
 
  updateSize();
  const resizeObserver = new ResizeObserver(updateSize);
  resizeObserver.observe(el);
  return () => resizeObserver.disconnect();
- }, []);
+ }, [projectLoaded]);
 
  const screenToCanvas = useCallback((clientX: number, clientY: number) => {
  const rect = containerRef.current?.getBoundingClientRect();
@@ -790,7 +867,7 @@ function InfiniteCanvasPage() {
  );
 
  const viewBounds = useMemo(() => {
- const padding = 280;
+ const padding = Math.max(280, 280 / viewport.k);
  const width = size.width;
  const height = size.height;
  const left = -viewport.x / viewport.k - padding;
@@ -799,8 +876,23 @@ function InfiniteCanvasPage() {
  }, [size.height, size.width, viewport.k, viewport.x, viewport.y]);
 
  const visibleNodes = useMemo(
- () => nodes.filter((node) => node.position.x + node.width > viewBounds.left && node.position.x < viewBounds.right && node.position.y + node.height > viewBounds.top && node.position.y < viewBounds.bottom),
- [nodes, viewBounds],
+ () =>
+ nodes.filter((node) => {
+ let top = node.position.y;
+ let right = node.position.x + node.width;
+ // 展开的多图/多文本批次节点以网格向右/向上延伸，裁剪包围盒须包含全部展开卡片
+ if (expandedBatchNodeIds.has(node.id)) {
+ const count = node.type === CanvasNodeType.Text ? (node.metadata?.texts?.length || 0) : (node.metadata?.images?.length || 0);
+ if (count > 1) {
+ const columns = Math.min(count, 4);
+ const rows = Math.ceil(count / columns);
+ right = node.position.x + columns * node.width + (columns - 1) * 18;
+ top = node.position.y - (rows - 1) * (node.height + 18);
+ }
+ }
+ return right > viewBounds.left && node.position.x < viewBounds.right && node.position.y + node.height > viewBounds.top && top < viewBounds.bottom;
+ }),
+ [expandedBatchNodeIds, nodes, viewBounds],
  );
 
  const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
@@ -1206,12 +1298,33 @@ function InfiniteCanvasPage() {
  [size.height, size.width],
  );
 
+ const flushPendingHistory = useCallback(() => {
+ if (!historyCommitTimerRef.current) return;
+ clearTimeout(historyCommitTimerRef.current);
+ historyCommitTimerRef.current = null;
+ const current = createHistoryEntry();
+ const last = lastHistoryRef.current;
+ if (!last) return;
+ if (
+ last.nodes === current.nodes &&
+ last.connections === current.connections &&
+ last.backgroundMode === current.backgroundMode &&
+ last.showImageInfo === current.showImageInfo
+ )
+ return;
+ historyRef.current.past = [...historyRef.current.past.slice(-49), last];
+ historyRef.current.future = [];
+ lastHistoryRef.current = current;
+ }, [createHistoryEntry]);
+
  const applyHistory = useCallback((entry: CanvasHistoryEntry) => {
  if (historyCommitTimerRef.current) {
  clearTimeout(historyCommitTimerRef.current);
  historyCommitTimerRef.current = null;
  }
  applyingHistoryRef.current = true;
+ // 同步更新 lastHistoryRef，防止连续快按 Ctrl+Z / Ctrl+Shift+Z 读到旧值丢中间历史
+ lastHistoryRef.current = entry;
  setNodes(entry.nodes);
  setConnections(entry.connections);
  setBackgroundMode(entry.backgroundMode);
@@ -1219,28 +1332,29 @@ function InfiniteCanvasPage() {
  setSelectedNodeIds(new Set());
  setSelectedConnectionId(null);
  setContextMenu(null);
- setTimeout(() => {
- lastHistoryRef.current = entry;
- applyingHistoryRef.current = false;
  setHistoryState({ canUndo: historyRef.current.past.length > 0, canRedo: historyRef.current.future.length > 0 });
+ setTimeout(() => {
+ applyingHistoryRef.current = false;
  });
  }, []);
 
  const undoCanvas = useCallback(() => {
+ flushPendingHistory();
  const previous = historyRef.current.past.pop();
  const current = lastHistoryRef.current;
  if (!previous || !current) return;
  historyRef.current.future.push(current);
  applyHistory(previous);
- }, [applyHistory]);
+ }, [applyHistory, flushPendingHistory]);
 
  const redoCanvas = useCallback(() => {
+ flushPendingHistory();
  const next = historyRef.current.future.pop();
  const current = lastHistoryRef.current;
  if (!next || !current) return;
  historyRef.current.past.push(current);
  applyHistory(next);
- }, [applyHistory]);
+ }, [applyHistory, flushPendingHistory]);
 
  const createAndOpenProject = useCallback(() => {
  const id = createProject(t("canvas.defaultTitle", { count: useCanvasStore.getState().projects.length + 1 }));
@@ -1335,6 +1449,10 @@ function InfiniteCanvasPage() {
  );
 
  const handleNodeMouseDown = useCallback((event: ReactMouseEvent, nodeId: string) => {
+ if (event.button !== 0) {
+ pendingSelectionRef.current = null;
+ return;
+ }
  event.stopPropagation();
  const target = event.target instanceof Element ? event.target : null;
  if (target?.closest("button,input,textarea,select,[contenteditable='true'],[role='combobox'],[role='option'],.ant-select,.ant-select-dropdown,.ant-switch,.ant-input-number,.ant-segmented")) {
@@ -1766,6 +1884,8 @@ function InfiniteCanvasPage() {
 
  const handleConnectStart = useCallback(
  (event: ReactMouseEvent, nodeId: string, handleType: "source" | "target") => {
+ if (event.button !== 0) return;
+ event.preventDefault();
  event.stopPropagation();
  setMouseWorld(screenToCanvas(event.clientX, event.clientY));
  setConnecting({ nodeId, handleType });
@@ -2405,13 +2525,23 @@ function InfiniteCanvasPage() {
  receivedResult = true;
  setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, content: image.dataUrl, storageKey: undefined, pendingRemoteResult: true } } : item));
  const requestedSize = parsePixelSize(generationConfig.size);
- const sourceDataUrl = await imageToDataUrl({ dataUrl: image.dataUrl }, { signal: controller.signal });
- // 只在模型给得比目标小时才用插值补齐。模型给得更大就原样保留——无条件缩到目标尺寸，
- // 等于把刚重建出来的高频又用插值抹掉一遍。
+ // 按档位出图的模型（Gemini / nano-banana）与自定义超分脚本保持原生输出，不再二次插值拉伸；
+ // 其它精确像素模型仅在输出面积不足时按原图宽高比等比补齐，读不到（无 CORS）则降级直走 uploadImage。
+ const skipFill = hasCustomScript || usesAspectRatioImageParams(generationConfig.model, resolveModelChannel(generationConfig, generationConfig.model).apiFormat);
+ let outputSource = image.dataUrl;
+ if (!skipFill && requestedSize) {
+ const sourceDataUrl = await imageToDataUrl({ dataUrl: image.dataUrl }, { signal: controller.signal }).catch(() => "");
+ if (sourceDataUrl) {
  const sourceMeta = await readImageMeta(sourceDataUrl);
- const needsFill = Boolean(requestedSize && sourceMeta.width * sourceMeta.height < requestedSize.width * requestedSize.height);
- const outputDataUrl = needsFill && requestedSize ? await resizeDataUrl(sourceDataUrl, requestedSize.width, requestedSize.height) : sourceDataUrl;
- const uploaded = await uploadImage(outputDataUrl, { signal: controller.signal });
+ if (sourceMeta.width * sourceMeta.height < requestedSize.width * requestedSize.height) {
+ const target = resolveUpscaleSize(sourceMeta.width, sourceMeta.height, Math.max(requestedSize.width, requestedSize.height));
+ outputSource = await resizeDataUrl(sourceDataUrl, target.width, target.height);
+ } else {
+ outputSource = sourceDataUrl;
+ }
+ }
+ }
+ const uploaded = await uploadImage(outputSource, { signal: controller.signal });
  const resolutionMismatch = imageResolutionMismatch(generationConfig.size, uploaded.width, uploaded.height, generationConfig);
  if (resolutionMismatch) message.warning(t("canvas.projectPage.resolutionMismatch", { sizes: resolutionMismatch }));
  const size = generatedImageNodeSize(uploaded.width, uploaded.height);
@@ -2423,7 +2553,6 @@ function InfiniteCanvasPage() {
  metadata: {
  ...item.metadata,
  ...imageMetadata(uploaded),
- ...(prompt ? { prompt } : {}),
  editHistory: [previousVersion, ...(item.metadata?.editHistory || [])].slice(0, EDIT_HISTORY_LIMIT),
  images: item.metadata?.images?.map((current) => current.id === primaryImageId ? { ...current, content: uploaded.url, storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType, status: NODE_STATUS_SUCCESS, errorDetails: undefined } : current),
  pendingRemoteResult: undefined,
@@ -3385,7 +3514,22 @@ function InfiniteCanvasPage() {
  }
 
  setRunningNodeId(node.id);
- setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined, images: item.metadata?.images?.map((image) => (image.id === imageId ? { ...image, status: NODE_STATUS_LOADING, errorDetails: undefined } : image)) } } : item)));
+ setNodes((prev) => prev.map((item) => {
+ if (item.id !== node.id) return item;
+ const targetTextId = item.metadata?.primaryTextId || item.metadata?.texts?.[0]?.id;
+ return {
+ ...item,
+ metadata: {
+ ...item.metadata,
+ status: NODE_STATUS_LOADING,
+ errorDetails: undefined,
+ images: item.metadata?.images?.map((image) => (image.id === imageId ? { ...image, status: NODE_STATUS_LOADING, errorDetails: undefined } : image)),
+ texts: item.type === CanvasNodeType.Text && item.metadata?.texts?.length
+ ? item.metadata.texts.map((textItem) => (textItem.id === targetTextId ? { ...textItem, status: NODE_STATUS_LOADING, errorDetails: undefined } : textItem))
+ : item.metadata?.texts,
+ },
+ };
+ }));
  const controller = startGenerationRequest(node.id, sourceNode.id, node.id);
  let receivedPaidResult = false;
 
@@ -3402,11 +3546,39 @@ function InfiniteCanvasPage() {
                     : buildNodeResponseMessages({ ...context, prompt }),
  (text) => {
  streamed = text;
- setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, type: CanvasNodeType.Text, metadata: { ...item.metadata, content: text, status: NODE_STATUS_LOADING } } : item)));
+ setNodes((prev) => prev.map((item) => {
+ if (item.id !== node.id) return item;
+ const targetTextId = item.metadata?.primaryTextId || item.metadata?.texts?.[0]?.id;
+ return {
+ ...item,
+ type: CanvasNodeType.Text,
+ metadata: {
+ ...item.metadata,
+ content: text,
+ status: NODE_STATUS_LOADING,
+ texts: item.metadata?.texts?.length ? item.metadata.texts.map((textItem) => (textItem.id === targetTextId ? { ...textItem, content: text, status: NODE_STATUS_LOADING, errorDetails: undefined } : textItem)) : item.metadata?.texts,
+ },
+ };
+ }));
  },
  { signal: controller.signal },
  );
- setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, type: CanvasNodeType.Text, metadata: { ...item.metadata, content: answer || streamed, prompt, status: NODE_STATUS_SUCCESS } } : item)));
+ const finalText = answer || streamed;
+ setNodes((prev) => prev.map((item) => {
+ if (item.id !== node.id) return item;
+ const targetTextId = item.metadata?.primaryTextId || item.metadata?.texts?.[0]?.id;
+ return {
+ ...item,
+ type: CanvasNodeType.Text,
+ metadata: {
+ ...item.metadata,
+ content: finalText,
+ prompt,
+ status: NODE_STATUS_SUCCESS,
+ texts: item.metadata?.texts?.length ? item.metadata.texts.map((textItem) => (textItem.id === targetTextId ? { ...textItem, content: finalText, status: NODE_STATUS_SUCCESS, errorDetails: undefined } : textItem)) : item.metadata?.texts,
+ },
+ };
+ }));
  return;
  }
  if (node.type === CanvasNodeType.Video) {
@@ -3440,7 +3612,7 @@ function InfiniteCanvasPage() {
  ? await requestEdit(generationConfig, prompt, retryImages, { signal: controller.signal }).then((items) => items[0])
  : await requestGeneration(generationConfig, prompt, { signal: controller.signal }).then((items) => items[0]);
  receivedPaidResult = true;
- setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, ...(imageId ? {} : { content: image.dataUrl, pendingRemoteResult: true }), images: item.metadata?.images?.map((current) => current.id === imageId ? { ...current, content: image.dataUrl, pendingRemoteResult: true } : current) } } : item));
+ setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, ...(imageId ? {} : { content: image.dataUrl, storageKey: undefined, pendingRemoteResult: true }), images: item.metadata?.images?.map((current) => current.id === imageId ? { ...current, content: image.dataUrl, storageKey: undefined, pendingRemoteResult: true } : current) } } : item));
  const uploadedImage = await uploadImage(image.dataUrl, { signal: controller.signal });
  const resolutionMismatch = imageResolutionMismatch(generationConfig.size, uploadedImage.width, uploadedImage.height, generationConfig);
  if (resolutionMismatch) message.warning(t("canvas.projectPage.resolutionMismatch", { sizes: resolutionMismatch }));
@@ -3469,7 +3641,7 @@ function InfiniteCanvasPage() {
  setNodes((prev) =>
  prev.map((item) => {
  if (item.id !== node.id) return item;
- const makePrimary = !imageId || !item.metadata?.content;
+ const makePrimary = !imageId || !item.metadata?.content || item.metadata?.primaryImageId === imageId;
  const edge = imageId ? Math.max(item.width, item.height) : 0;
  const imageSize = imageId && item.metadata?.freeResize ? { width: item.width, height: item.height } : imageId ? fitNodeSize(uploadedImage.width, uploadedImage.height, edge, edge) : fitNodeSize(uploadedImage.width, uploadedImage.height, imageConfig.width, imageConfig.height);
  return {
@@ -3493,24 +3665,27 @@ function InfiniteCanvasPage() {
  const errorDetails = receivedPaidResult ? t("canvas.projectPage.resultLoadFailed") : error instanceof Error ? error.message : t("canvas.projectPage.generationFailed");
  message.error(errorDetails);
  setNodes((prev) =>
- prev.map((item) =>
- item.id === node.id
- ? {
+ prev.map((item) => {
+ if (item.id !== node.id) return item;
+ const targetTextId = item.metadata?.primaryTextId || item.metadata?.texts?.[0]?.id;
+ return {
  ...item,
  metadata: {
  ...item.metadata,
  status: receivedPaidResult ? NODE_STATUS_ERROR : item.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR,
  errorDetails: receivedPaidResult || !item.metadata?.content ? errorDetails : undefined,
  images: item.metadata?.images?.map((image) => (image.id === imageId ? { ...image, status: NODE_STATUS_ERROR, errorDetails } : image)),
+ texts: item.type === CanvasNodeType.Text && item.metadata?.texts?.length
+ ? item.metadata.texts.map((textItem) => (textItem.id === targetTextId ? { ...textItem, status: textItem.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: textItem.content ? undefined : errorDetails } : textItem))
+ : item.metadata?.texts,
  ...(isVideoTaskFailed(error) && item.type === CanvasNodeType.Video ? { videoTaskId: undefined } : {}),
  },
- }
- : item,
- ),
+ };
+ }),
  );
  } finally {
  finishGenerationRequest(node.id, controller);
- setRunningNodeId(null);
+ setRunningNodeId((current) => (current === node.id ? null : current));
  }
  },
  [completeVideoNodeTask, effectiveConfig, finishGenerationRequest, isAiConfigReady, message, openConfigDialog, openImageOperation, pollVideoNodeTask, startGenerationRequest, t],
@@ -3523,7 +3698,27 @@ function InfiniteCanvasPage() {
  prev.map((item) => {
  if (item.id !== nodeId) return item;
  const images = item.metadata?.images?.filter((image) => image.id !== imageId) || [];
- return { ...item, metadata: { ...item.metadata, images, count: images.length, primaryImageId: item.metadata?.primaryImageId === imageId ? images[0]?.id : item.metadata?.primaryImageId } };
+ const removedPrimary = item.metadata?.primaryImageId === imageId;
+ const nextPrimary = removedPrimary ? images[0] : undefined;
+ return {
+ ...item,
+ metadata: {
+ ...item.metadata,
+ images,
+ count: images.length,
+ ...(removedPrimary
+ ? {
+ primaryImageId: nextPrimary?.id,
+ content: nextPrimary?.content || undefined,
+ storageKey: nextPrimary?.storageKey,
+ naturalWidth: nextPrimary?.naturalWidth || undefined,
+ naturalHeight: nextPrimary?.naturalHeight || undefined,
+ bytes: nextPrimary?.bytes || undefined,
+ mimeType: nextPrimary?.mimeType || undefined,
+ }
+ : {}),
+ },
+ };
  }),
  );
  }, []);
@@ -3795,8 +3990,6 @@ function InfiniteCanvasPage() {
  />
  ))}
 
- {referencePickerNodeId ? <button type="button" className="absolute left-1/2 top-4 z-[90] -translate-x-1/2 rounded-full border px-4 py-2 text-sm font-medium shadow-lg backdrop-blur" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} onClick={exitNodeReferenceSelection}>{t("canvas.references.selectingHint")}</button> : null}
-
  {selectionBox ? (
  <svg
  className="pointer-events-none absolute z-[100] overflow-visible"
@@ -3810,9 +4003,29 @@ function InfiniteCanvasPage() {
  <rect width="100%" height="100%" fill={theme.canvas.selectionFill} stroke={theme.canvas.selectionStroke} strokeOpacity={0.55} strokeWidth={1 / viewport.k} strokeDasharray={`${6 / viewport.k} ${4 / viewport.k}`} />
  </svg>
  ) : null}
+ </InfiniteCanvas>
+
+ {referencePickerNodeId ? (
+ <button
+ type="button"
+ data-canvas-no-zoom
+ className="absolute left-1/2 top-4 z-[90] -translate-x-1/2 rounded-full border px-4 py-2 text-sm font-medium shadow-lg backdrop-blur"
+ style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }}
+ onMouseDown={(event) => event.stopPropagation()}
+ onPointerDown={(event) => event.stopPropagation()}
+ onClick={exitNodeReferenceSelection}
+ >
+ {t("canvas.references.selectingHint")}
+ </button>
+ ) : null}
+
  {pendingConnectionCreate ? (
  <ConnectionCreateMenu
  pending={pendingConnectionCreate}
+ screenPosition={{
+ x: Math.max(12, Math.min(Math.max(12, size.width - 312), viewport.x + pendingConnectionCreate.position.x * viewport.k)),
+ y: Math.max(12, Math.min(Math.max(12, size.height - 240), viewport.y + pendingConnectionCreate.position.y * viewport.k)),
+ }}
  allowedTypes={allowedConnectedNodeTypes(pendingConnectionCreate.connection, nodes)}
  onCreate={(type, metadata) => {
  // 反推不摆操作节点：直接出「配置 + 空结果位」两个节点
@@ -3828,7 +4041,6 @@ function InfiniteCanvasPage() {
  onClose={cancelPendingConnectionCreate}
  />
  ) : null}
- </InfiniteCanvas>
 
  {hasMultipleSelectedNodes && !selectionBox ? (
  <CanvasSelectionToolbar

@@ -1,13 +1,22 @@
 ---
 title: Local Development
-description: Frontend-first local development
+description: Repository layout, frontend development commands, and Worker debugging guide
 ---
 
 # Local Development
 
-The main application lives in `web/`. The browser sends AI requests directly to the user's OpenAI-compatible endpoint.
+The project follows a local-first architecture. The main web application lives in `web/`, alongside optional Cloudflare Workers support (`web/worker/`) and a lightweight CORS proxy (`canvas-proxy/`).
 
-## Start the frontend
+## Repository layout
+
+| Directory | Description |
+| --- | --- |
+| `web/` | Main web application (React 19 + Vite + TypeScript + Ant Design + Tailwind + Zustand) |
+| `web/worker/` | Cloudflare Workers entrypoint for D1/R2 shared sync and Cloudflare Access auth |
+| `docs/` | Official documentation site (Next.js + Fumadocs, bilingual EN / zh-CN) |
+| `canvas-proxy/` | Optional local proxy for bypassing browser CORS restrictions |
+
+## 1. Start the main application
 
 ```bash
 cd web
@@ -15,17 +24,27 @@ bun install
 bun run dev
 ```
 
-Open `http://localhost:3000`, then enter your `Base URL`, `API Key`, and model names in Settings. Prompt sources and WebDAV are accessed directly by the browser unless the optional local proxy is enabled.
+Open `http://localhost:3000` and configure your provider `Base URL`, `API Key`, and models in **Settings**. Prompt sources and WebDAV requests are sent directly from the browser unless the optional proxy is enabled.
 
-## Start the documentation site
+Useful verification commands inside `web/`:
+
+```bash
+bun run typecheck   # Run TypeScript type checks
+bun run test        # Run unit tests
+bun run build       # Build production static bundle
+```
+
+## 2. Start the documentation site
 
 ```bash
 cd docs
+bun install
 bun run dev
 ```
 
-Common locations:
+## Key module locations
 
-- Canvas, pages, and interactions: `web/`
-- Prompt caching: `web/src/services/api/prompts.ts`
-- Documentation content: `docs/content/docs/`
+- **Routing & studios**: `web/src/router.tsx`, `web/src/pages/canvas/`, `web/src/pages/studio/`, `web/src/pages/agent/`, `web/src/pages/assets/`
+- **State stores**: `web/src/stores/`
+- **Provider APIs & sync**: `web/src/services/api/`, `web/src/services/cloud-sync-engine.ts`
+- **Documentation content**: `docs/content/docs/`

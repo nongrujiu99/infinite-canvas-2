@@ -9,7 +9,7 @@
   无限画布编排 · 图像工作台 · 对话工作台 · 我的资产与提示词库
 </p>
 
-[![Version](https://img.shields.io/badge/version-v0.46.0-38bdf8?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v0.47.0-38bdf8?style=flat-square)](CHANGELOG.md)
 [![Website](https://img.shields.io/badge/website-nodeter.com-111827?style=flat-square)](https://nodeter.com)
 [![License](https://img.shields.io/badge/license-MIT-2563eb?style=flat-square)](LICENSE)
 [![Runtime](https://img.shields.io/badge/Bun-React%2019%20%2B%20TS-3c873a?style=flat-square)](#环境要求)

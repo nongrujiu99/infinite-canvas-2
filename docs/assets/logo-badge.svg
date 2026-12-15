@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <title>Nodeter</title>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#14171F" stroke="#2D3546" stroke-width="1.2"/>
+  <path d="M 16 26 V 18 A 2 2 0 0 1 18 16 H 26 M 38 16 H 46 A 2 2 0 0 1 48 18 V 26 M 48 38 V 46 A 2 2 0 0 1 46 48 H 38 M 26 48 H 18 A 2 2 0 0 1 16 46 V 38" stroke="#F3F4F6" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 32 22 Q 34.2 29.8 42 32 Q 34.2 34.2 32 42 Q 29.8 34.2 22 32 Q 29.8 29.8 32 22 Z" fill="#38BDF8" stroke="#38BDF8" stroke-width="1.2" stroke-linejoin="round"/>
+</svg>

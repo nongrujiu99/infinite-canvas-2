@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <title>Nodeter</title>
+  <style>
+    .mark-fg { stroke: var(--text-bright, #F3F4F6); }
+    .mark-accent { fill: var(--accent, #38BDF8); stroke: var(--accent, #38BDF8); }
+  </style>
+  <path class="mark-fg" d="M 16 26 V 18 A 2 2 0 0 1 18 16 H 26 M 38 16 H 46 A 2 2 0 0 1 48 18 V 26 M 48 38 V 46 A 2 2 0 0 1 46 48 H 38 M 26 48 H 18 A 2 2 0 0 1 16 46 V 38" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path class="mark-accent" d="M 32 22 Q 34.2 29.8 42 32 Q 34.2 34.2 32 42 Q 29.8 34.2 22 32 Q 29.8 29.8 32 22 Z" stroke-width="1.2" stroke-linejoin="round"/>
+</svg>
